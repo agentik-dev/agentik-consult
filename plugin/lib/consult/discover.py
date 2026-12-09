@@ -71,14 +71,20 @@ def repos_of(paths, env):
     that answers none."""
     tops = []
     for path in paths:
-        here = os.path.abspath(path)
+        try:
+            here = os.path.abspath(path)  # a relative PATH reads the current folder
+        except OSError:
+            raise Refused(path)
         folder = here if os.path.isdir(here) else os.path.dirname(here)
         top = top_of(folder, env) if os.path.exists(here) else None
         if top:
             found = [top]
         elif os.path.isdir(here):
-            found = [top_of(os.path.join(here, name), env)
-                     for name in sorted(os.listdir(here))
+            try:
+                names = sorted(os.listdir(here))
+            except OSError:
+                raise Refused(path)
+            found = [top_of(os.path.join(here, name), env) for name in names
                      if is_checkout(os.path.join(here, name))]
             found = [t for t in found if t]
             if not found:

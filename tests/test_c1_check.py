@@ -219,6 +219,17 @@ class Discovery(Base):
             self.assertEqual((p.returncode, p.stdout), (2, ""), path)
             self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode 000 folder")
+    def test_discovery_a_folder_that_cannot_be_listed_exits_2(self):
+        locked = os.path.join(self.tmp, "locked")
+        os.makedirs(os.path.join(locked, "inside"))
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        for path in (locked, os.path.join(locked, "inside")):
+            p = self.run_tool("check", path)
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+            self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+
 
 class Rows(Base):
     """Each checker's finding gives a fail row holding the checker's own line."""
