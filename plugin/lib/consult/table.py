@@ -92,7 +92,7 @@ def ledger_format(path):
     return "1"
 
 
-def classify(text, rules, finding, unknown_line="fail"):
+def classify(text, rules, finding):
     """Rows of `text`'s lines by `rules`, (pattern, what) pairs tried in order, `what` one of
     `fail`, `warn`, `note` or `skip`. A `fail` line on a passing exit is a `warn`, since the
     verdict is the checker's; a line no rule knows is a `fail` on a finding exit and a `warn`
@@ -101,7 +101,7 @@ def classify(text, rules, finding, unknown_line="fail"):
     for line in lines(text):
         what = next((w for pattern, w in rules if pattern.search(line)), None)
         if what is None:
-            what = unknown_line if finding else "warn"
+            what = "fail" if finding else "warn"
         if what == "skip":
             continue
         if what == "fail" and not finding:
@@ -208,7 +208,7 @@ def parse_audit(run, code, out, err, finding):
             raise Unread("a lead is not an object")
         said = lead.get("evidence") or ", ".join(str(n) for n in lead.get("numbers") or [])
         rows.append(("note", "lead %s: %s" % (lead.get("mark"), said), None))
-    return rows
+    return rows + classify(err, [], finding)
 
 
 def runs_backlog(repo):
@@ -226,7 +226,7 @@ def parse_backlog(run, code, out, err, finding):
         if isinstance(r, dict) and r.get("red"):
             rows.append(("fail" if finding else "warn",
                          "row %s (%s): %s" % (r.get("n"), r.get("cell"), r.get("red")), None))
-    return rows
+    return rows + classify(err, [], finding)
 
 
 def runs_recordlint(repo):
@@ -294,7 +294,7 @@ def runs_bytes(repo):
 
 
 def parse_bytes(run, code, out, err, finding):
-    rows = classify(out, [(BYTES_ENTRY, "skip"), (BYTES_TOTAL, "skip")], finding, "skip")
+    rows = classify(out, [(BYTES_ENTRY, "skip"), (BYTES_TOTAL, "skip")], finding)
     return rows + classify(err, [], finding)
 
 
@@ -305,7 +305,8 @@ def runs_readme(repo):
 
 
 def parse_readme(run, code, out, err, finding):
-    rows = classify(out, [(README_LINE, "fail")], finding) if finding else []
+    # its passing line is the ok row's detail (ok_detail)
+    rows = classify(out, [(README_LINE, "fail" if finding else "skip")], finding)
     return rows + classify(err, [], finding)
 
 
@@ -324,7 +325,7 @@ def parse_hygiene(run, code, out, err, finding):
             if isinstance(f, dict):
                 rows.append(("fail", "%s: %s, %s line(s)" % (f.get("path"), f.get("group"),
                                                             f.get("lines")), None))
-    return rows + classify(err, [], finding, "warn")
+    return rows + classify(err, [], finding)
 
 
 def ok_detail(checker, code, out, err):

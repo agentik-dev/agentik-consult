@@ -334,6 +334,27 @@ class Rows(Base):
         self.assertEqual([(r["status"], r["line"]) for r in rows],
                          [("fail", "something the table does not know")])
 
+    def test_rows_an_unrecognised_line_is_never_dropped_by_any_entry(self):
+        # R5: a line the entry does not know is a fail on a finding exit, a warn on a passing one
+        odd = "an odd line"
+        fail, warn = [("fail", odd, odd)], [("warn", odd, odd)]
+        empty = {"audit": "{}", "backlog-check": '{"rows": []}', "hygiene": '{"files": []}'}
+        passing = {"description-bytes": "total 1 of 2 B\n",
+                   "readme-top": "README.md: top: 4 lines, in the form\n"}
+        for c in table.TABLE:
+            for finding, want in ((True, fail), (False, warn)):
+                if finding and not c.finding:
+                    continue
+                code = (c.finding if finding else c.ok)[0]
+                if c.id in empty:
+                    got = c.parse(None, code, empty[c.id], odd + "\n", finding)
+                else:
+                    own = "" if finding else passing.get(c.id, "")
+                    got = c.parse(None, code, own + odd + "\n", "", finding)
+                    got += c.parse(None, code, own, odd + "\n", finding)
+                    want = want * 2
+                self.assertEqual(got, want, (c.id, code))
+
     def test_rows_recordlint_and_doclint_exit_1_is_unknown(self):
         self.spec(CLEAN_SPEC)
         top = self.repo()
