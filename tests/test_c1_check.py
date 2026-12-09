@@ -218,6 +218,17 @@ class Discovery(Base):
                 repos.append(r["repo"])
         self.assertEqual(repos, [a, b])
 
+    def test_discovery_a_repo_named_by_three_spellings_is_read_once(self):
+        top = self.repo()
+        link = os.path.join(self.tmp, "widgets-link")
+        os.symlink(top, link)
+        _, once = self.check_json(top)
+        _, got = self.check_json(".", top, link, cwd=top)
+        self.assertEqual(got["checks"], once["checks"])
+        self.assertEqual(got["files"], once["files"])
+        text = self.run_tool("check", ".", top, link, cwd=top)
+        self.assertEqual(text.stdout.splitlines(), self.run_tool("check", top).stdout.splitlines())
+
     def test_discovery_a_path_outside_any_repo_exits_2(self):
         loose = os.path.join(self.tmp, "loose.txt")
         write(self.tmp, {"loose.txt": "x\n"})
@@ -480,19 +491,18 @@ class Report(Base):
 
 class Readonly(Base):
     def snapshot(self, top):
+        # every file and folder of the tree, .git whole included: a lock, an index extension or
+        # a FETCH_HEAD written under .git shows as a change
         seen = {}
         for base, dirs, names in os.walk(top):
-            if base == top:
-                dirs[:] = [d for d in dirs if d != ".git"]
+            for name in dirs:
+                path = os.path.join(base, name)
+                seen[path] = ("folder", os.lstat(path).st_mtime_ns)
             for name in names:
                 path = os.path.join(base, name)
-                st = os.stat(path)
+                st = os.lstat(path)
                 with open(path, "rb") as fh:
                     seen[path] = (fh.read(), st.st_mtime_ns)
-        index = os.path.join(top, ".git", "index")
-        if os.path.exists(index):
-            with open(index, "rb") as fh:
-                seen[index] = (fh.read(), os.stat(index).st_mtime_ns)
         return seen
 
     def test_readonly_a_finding_for_each_checker_changes_no_byte(self):
