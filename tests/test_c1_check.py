@@ -365,6 +365,28 @@ class Unknown(Base):
                          ("unknown", "unknown", "unknown"))
         self.assertEqual(code, 3)
 
+    def test_unknown_a_tool_found_inside_the_repo_under_review_is_not_run(self):
+        # an empty or relative PATH entry, read from the repo's top, finds the repo's own file
+        marker = os.path.join(self.tmp, "repo-tool-ran")
+        files = dict(CLEAN)
+        files[table.LEDGER_TOOL] = "#!/bin/sh\ntouch %s\nexit 0\n" % marker
+        files[".hygiene-allow"] += "%s: sibling  # the tool's name\n" % table.LEDGER_TOOL
+        top = self.repo(files=files)
+        os.chmod(os.path.join(top, table.LEDGER_TOOL), 0o755)
+        for path in (".:" + self.env["PATH"], ":" + self.env["PATH"]):
+            p = self.run_tool("check", "--json", ".", cwd=top, PATH=path)
+            got = json.loads(p.stdout)
+            rows = [r for r in got["checks"] if r["status"] == "unknown"]
+            self.assertEqual([r["checker"] for r in rows],
+                             ["render-lint", "render-check", "audit", "backlog-check"], path)
+            self.assertTrue(all("inside the repo under review" in r["detail"] for r in rows),
+                            rows)
+            self.assertFalse(os.path.exists(marker), path)
+            self.assertEqual(p.returncode, 3, [r for r in got["checks"] if r["status"] == "fail"])
+        # the other tool, from the stubs' folder, runs by its absolute path
+        session = rows_of(got, "charter-check")
+        self.assertEqual(session[0]["command"][0], os.path.join(self.stubs, table.SESSION))
+
     def test_unknown_a_fail_beside_an_unknown_exits_1(self):
         self.spec(CLEAN_SPEC, **{"render-lint": {"exit": 7},
                                  "backlog": RECORDED["backlog red"]})

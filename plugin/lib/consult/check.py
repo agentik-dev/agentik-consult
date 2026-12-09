@@ -2,8 +2,8 @@
 R1 to R7; ADR 1.1 to 1.3).
 
 Each PATH answers its repository's top (discover.py); each checker of the table (table.py) that
-applies runs as a child: another tool's command is the first `agentik-<tool>` on PATH, and a
-script checker is this plugin's own copy under `checkers/`, run by this interpreter with `-B`.
+applies runs as a child: another tool's command is the first `agentik-<tool>` on PATH, run by
+its absolute path and never where it resolves inside a repo under review, and a script checker is this plugin's own copy under `checkers/`, run by this interpreter with `-B`.
 A child gets stdin /dev/null, `PYTHONDONTWRITEBYTECODE=1`, `GIT_OPTIONAL_LOCKS=0`,
 `core.fsmonitor=false` as its only git config item from the environment, its own process group
 and a wall, after which the group is killed. No file of the repo under review is
@@ -65,13 +65,28 @@ def row(repo, run, status, detail, remedy=None, line=None, command=None, kind=No
             "checker": run.checker, "file": shown, "line": line, "command": command}
 
 
-def one_run(repo, checker, run, env, walls):
-    """The rows of one run of `checker` (R5)."""
+def inside(path, folders):
+    """The first of `folders` (real paths) that holds `path`'s real path, or None."""
+    real = os.path.realpath(path)
+    return next((f for f in folders if f and (real == f or real.startswith(f.rstrip(os.sep) + os.sep))),
+                None)
+
+
+def one_run(repo, checker, run, env, walls, under=()):
+    """The rows of one run of `checker` (R5); `under`, the tops of every repo under review."""
     if run.tool:
         exe = shutil.which(run.tool, path=env.get("PATH"))
         if not exe:
             return [row(repo, run, "unknown", "%s not on PATH, so %s gave no verdict"
                         % (run.tool, checker.id), remedy=table.REMEDY[run.tool])], False
+        # an empty or relative PATH entry answers from this process's folder: the path is made
+        # absolute here, since the child runs in the repo's top
+        exe = os.path.abspath(exe)
+        held = inside(exe, [repo.top, repo.records] + list(under))
+        if held:
+            return [row(repo, run, "unknown", "the %s found on PATH, %s, is inside the repo under "
+                        "review %s, so it is not run and %s gave no verdict"
+                        % (run.tool, exe, held, checker.id), remedy=table.REMEDY[run.tool])], False
         argv = [exe] + run.argv[1:]
     else:
         argv = [sys.executable, "-B", os.path.join(CHECKERS, run.script)] + run.argv[1:]
@@ -105,7 +120,7 @@ def one_run(repo, checker, run, env, walls):
     return rows, True
 
 
-def check_repo(top, env, walls):
+def check_repo(top, env, walls, under=()):
     """(rows, the repo's files, how many checkers ran) for the repository at `top`."""
     repo = discover.Repo(top, env)
     rows, ran = [], 0
@@ -122,7 +137,7 @@ def check_repo(top, env, walls):
         runs = checker.runs(repo)
         started = False
         for run in runs:
-            got, began = one_run(repo, checker, run, env, walls)
+            got, began = one_run(repo, checker, run, env, walls, under)
             rows += got
             started = started or began
         ran += started
@@ -160,7 +175,7 @@ def run_check(t, paths, as_json, env, walls=None):
         return 2
     every, listing, reports = [], [], []
     for top in tops:
-        rows, files, ran = check_repo(top, env, walls)
+        rows, files, ran = check_repo(top, env, walls, tops)
         every += rows
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read}
                     for f in files]
