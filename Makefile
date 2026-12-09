@@ -12,7 +12,7 @@ export PY
 FLOOR ?= /usr/bin/python3
 
 .PHONY: check check-unlocked test lint doclint hygiene hygiene-range plugin-version-check \
-	descriptions validate readme-top ledger doctor install stamp
+	descriptions validate readme-top ledger doctor install stamp checkers copies
 
 # GUIDE section 5: one gate per tree (.check.lock), a 900 s wall, held off above load 4 x cores.
 # A last stderr line `bounded: stop: lock|load|wall` is unrun, never red.
@@ -20,7 +20,7 @@ check:
 	@$(PY) scripts/bounded --lock .check.lock --wall 900 --load 4 -- $(MAKE) check-unlocked
 
 # The hygiene scan runs last, so a red there still shows every other gate.
-check-unlocked: test lint doclint plugin-version-check descriptions validate readme-top ledger hygiene
+check-unlocked: copies test lint doclint plugin-version-check descriptions validate readme-top ledger hygiene
 
 test:
 	@echo "test: $(PY)"
@@ -36,6 +36,16 @@ lint:
 	@if $(PY) -m pyflakes --version >/dev/null 2>&1; then \
 	echo "lint: pyflakes"; $(PY) -m pyflakes plugin/lib/consult tests; \
 	else echo "lint: pyflakes unrun, not installed for $(PY)"; fi
+
+# check runs this plugin's own copies of the five script checkers (packet c1-check R4):
+# `make checkers` writes them from scripts/, and `copies` fails with one line where one differs.
+CHECKER_COPIES = hygiene recordlint readme-top plugin-description-bytes doclint
+checkers:
+	@mkdir -p plugin/lib/consult/checkers
+	@for f in $(CHECKER_COPIES); do cp scripts/$$f plugin/lib/consult/checkers/$$f; done
+
+copies:
+	@for f in $(CHECKER_COPIES); do cmp -s scripts/$$f plugin/lib/consult/checkers/$$f || { echo "copies: plugin/lib/consult/checkers/$$f differs from scripts/$$f; run make checkers"; exit 1; }; done
 
 # scripts/doclint stays byte-identical across the repos (GUIDE section 6), held by its sum.
 DOCLINT_SHA = 26eaf2c84aadb822f8d63a0257b063afcc0ba6d9bbcf1d2d856abe4c6388341f

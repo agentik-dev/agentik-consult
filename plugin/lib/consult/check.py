@@ -1,0 +1,184 @@
+"""`check [PATH...] [--json]`: one report from the suite's existing checkers (packet c1-check
+R1 to R7; ADR 1.1 to 1.3).
+
+Each PATH answers its repository's top (discover.py); each checker of the table (table.py) that
+applies runs as a child: another tool's command is the first `agentik-<tool>` on PATH, and a
+script checker is this plugin's own copy under `checkers/`, run by this interpreter with `-B`.
+A child gets stdin /dev/null, `PYTHONDONTWRITEBYTECODE=1`, `GIT_OPTIONAL_LOCKS=0`, its own
+process group and a wall, after which the group is killed. No file of the repo under review is
+executed, and nothing is written.
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+
+from agentik_term import term
+
+from . import discover, table
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKERS = os.path.join(HERE, "checkers")
+OUT_BYTES = 1 << 20
+# the kinds no checker reads today, whose files get a note (R5)
+UNCHECKED = ("rule", "agents-md", "design")
+STATUSES = ("fail", "unknown", "warn", "note", "ok")
+
+
+class Timeout(Exception):
+    pass
+
+
+def child_env(env):
+    out = {k: v for k, v in discover.git_env(env).items()
+           if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
+    out["PYTHONDONTWRITEBYTECODE"] = "1"
+    return out
+
+
+def bounded(argv, cwd, env, wall):
+    """(exit, stdout, stderr) of `argv`, killed with its process group at `wall` seconds."""
+    child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+    try:
+        out, err = child.communicate(timeout=wall)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        child.communicate()
+        raise Timeout()
+    decode = lambda b: b[:OUT_BYTES].decode("utf-8", errors="replace")
+    return child.returncode, decode(out), decode(err)
+
+
+def row(repo, run, status, detail, remedy=None, line=None, command=None, kind=None, about=None):
+    about = run.about if about is None else about
+    shown = getattr(about, "shown", about)
+    return {"name": "%s %s" % (run.checker, shown), "status": status, "detail": detail,
+            "remedy": remedy, "repo": repo.top, "kind": getattr(about, "kind", kind),
+            "checker": run.checker, "file": shown, "line": line, "command": command}
+
+
+def one_run(repo, checker, run, env, walls):
+    """The rows of one run of `checker` (R5)."""
+    if run.tool:
+        exe = shutil.which(run.tool, path=env.get("PATH"))
+        if not exe:
+            return [row(repo, run, "unknown", "%s not on PATH, so %s gave no verdict"
+                        % (run.tool, checker.id), remedy=table.REMEDY[run.tool])], False
+        argv = [exe] + run.argv[1:]
+    else:
+        argv = [sys.executable, "-B", os.path.join(CHECKERS, run.script)] + run.argv[1:]
+    wall = walls.get(checker.id, walls.get("*", run.wall))
+    try:
+        code, out, err = bounded(argv, repo.top, child_env(env), wall)
+    except Timeout:
+        return [row(repo, run, "unknown", "no verdict inside its wall of %d s" % wall,
+                    command=argv)], True
+    except OSError as exc:
+        return [row(repo, run, "unknown", "could not start: %s" % (exc.strerror or exc),
+                    command=argv)], True
+    for f in run.reads:
+        if checker.id not in f.read:
+            f.read.append(checker.id)
+    if code not in checker.ok + checker.finding:
+        said = next(iter(table.lines(err) + table.lines(out)), "")
+        return [row(repo, run, "unknown", "exit %d, outside its table%s"
+                    % (code, ": " + said if said else ""), command=argv)], True
+    finding = code in checker.finding
+    try:
+        found = checker.parse(run, code, out, err, finding)
+    except table.Unread as exc:
+        return [row(repo, run, "unknown", "exit %d, and %s" % (code, exc), command=argv)], True
+    if finding and not any(status == "fail" for status, _, _ in found):
+        found.append(("fail", "exit %d with no line of its own" % code, None))
+    rows = [row(repo, run, status, detail, line=line, command=argv)
+            for status, detail, line in found]
+    if not rows:
+        rows = [row(repo, run, "ok", table.ok_detail(checker.id, code, out, err), command=argv)]
+    return rows, True
+
+
+def check_repo(top, env, walls):
+    """(rows, the repo's files, how many checkers ran) for the repository at `top`."""
+    repo = discover.Repo(top, env)
+    rows, ran = [], 0
+    if repo.unread:
+        rows.append({"name": "files", "status": "unknown", "detail": repo.unread, "remedy": None,
+                     "repo": top, "kind": None, "checker": None, "file": ".", "line": None,
+                     "command": None})
+    if repo.records_state in ("unset", "broken"):
+        rows.append({"name": "records", "status": "unknown",
+                     "detail": "the records folder is %s (%s), so it is not read"
+                     % (repo.records_state, repo.records_why), "remedy": None, "repo": top,
+                     "kind": None, "checker": None, "file": ".", "line": None, "command": None})
+    for checker in table.TABLE:
+        runs = checker.runs(repo)
+        started = False
+        for run in runs:
+            got, began = one_run(repo, checker, run, env, walls)
+            rows += got
+            started = started or began
+        ran += started
+    for f in repo.files:
+        if f.kind and f.read in ([], ["hygiene"]) and (f.kind in UNCHECKED or f.rel.endswith("CLAUDE.local.md")):
+            rows.append({"name": "%s %s" % (f.kind, f.shown), "status": "note",
+                         "detail": "not checked: no checker reads %s yet" % (
+                             "CLAUDE.local.md" if f.rel.endswith("CLAUDE.local.md") else f.kind),
+                         "remedy": None, "repo": top, "kind": f.kind, "checker": None,
+                         "file": f.shown, "line": None, "command": None})
+    for f in repo.files:
+        if "hygiene" not in f.read:
+            f.read.append("hygiene")
+    return rows, repo.files, ran
+
+
+def counting(top, files, ran, rows):
+    kinds = {}
+    for f in files:
+        if f.kind:
+            kinds[f.kind] = kinds.get(f.kind, 0) + 1
+    shown = ", ".join("%d %s" % (kinds[k], k) for k in discover.KINDS if k in kinds)
+    statuses = [r["status"] for r in rows]
+    counts = ", ".join("%d %s" % (statuses.count(s), s) for s in STATUSES if s in statuses)
+    return {"path": top, "files": len(files), "kinds": shown or "none of a kind",
+            "checkers": ran, "rows": counts or "no rows"}
+
+
+def run_check(t, paths, as_json, env, walls=None):
+    walls = walls or {}
+    try:
+        tops = discover.repos_of(paths or ["."], env)
+    except discover.Refused as exc:
+        t.error("usage.check_path", path=exc.args[0])
+        return 2
+    every, listing, reports = [], [], []
+    for top in tops:
+        rows, files, ran = check_repo(top, env, walls)
+        every += rows
+        listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read}
+                    for f in files]
+        reports.append((top, rows, counting(top, files, ran, rows)))
+    statuses = [r["status"] for r in every]
+    code = term.grade_exit(statuses)
+    if as_json:
+        payload = {"schema": "agentik.doctor/1", "ok": True, "tool": "consult",
+                   "failed": statuses.count("fail"), "warned": statuses.count("warn"),
+                   "checks": every, "files": listing}
+        if "unknown" in statuses:
+            payload["unknown"] = statuses.count("unknown")
+        t.json(payload)
+        return code
+    for top, rows, count in reports:
+        shown = [r for r in rows if r["status"] != "ok"]
+        if shown:
+            t.line("check.repo", path=top)
+            t.table([(r["status"], [r["name"], r["detail"]],
+                      ("fix: %s" % r["remedy"]) if r["remedy"] else None) for r in shown])
+        t.line("check.count", **count)
+    return code

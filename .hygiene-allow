@@ -14,4 +14,5 @@ decisions/*: sibling  # the ledger's log and its ADR files
 decisions/proposed/*: sibling  # draft ADRs
 Makefile: sibling  # the ledger target runs the ledger tool's render --check
 scripts/doclint: renamed  # not vendored in r1, byte-identical across the repos
+plugin/lib/consult/checkers/doclint: renamed  # check's own copy of scripts/doclint, byte for byte
 .hygiene-allow: sibling  # this file names the ledger tool's paths

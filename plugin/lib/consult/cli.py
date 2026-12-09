@@ -1,6 +1,7 @@
 """The command line of agentik-consult (CLI style guide sections 1 and 4.7; GUIDE section 10).
 
     agentik-consult --help | --version | help [VERB]
+    agentik-consult check [PATH...] [--json]
     agentik-consult describe --json
     agentik-consult doctor [--json]
     agentik-consult install-cli [--prefix P] [--force]
@@ -17,6 +18,7 @@ import sys
 from agentik_term import catalogue, term
 
 from . import VERSION
+from .table import TOOLS
 
 TOOL = "agentik-consult"
 SHOWN = "agentik consult"
@@ -25,6 +27,7 @@ PLAIN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 # help's order, which `describe --json` keeps; the first sentence is the verb's summary
 VERBS = (
+    ("check", "Run the suite's checkers over a repo, one report."),
     ("doctor", "Check the tool and what it needs."),
     ("describe", "Print what the suite reads of the tool."),
     ("install-cli", "Place the tool's command on PATH."),
@@ -40,12 +43,23 @@ EXITS = (
 )
 
 DETAIL = {
+    "check": (
+        "usage: agentik consult check [PATH...] [--json]",
+        "",
+        "Runs the suite's own checkers over each PATH's git repository (. by default), and",
+        "over each checkout a folder of checkouts holds, and prints one report: each repo's",
+        "rows that are not ok, then a line counting its files by kind, the checkers run and",
+        "the rows by status. A row's status is its checker's verdict; a checker that gives",
+        "none, or whose command is absent, is unknown. It writes nothing and starts no model.",
+        "--json prints one agentik.doctor/1 object with every row and file; the exit stays.",
+    ),
     "doctor": (
         "usage: agentik consult doctor [--json]",
         "",
         "Checks this machine for the tool, one row a check: python (the interpreter at the",
         "3.9 floor), tool (agentik-consult on PATH and whether it is this version), marketplace",
-        "and plugin (as `claude plugin` lists them). A row that cannot be read is unknown.",
+        "and plugin (as `claude plugin` lists them), and one row for each of the two suite",
+        "tools whose checkers `check` runs. A row that cannot be read is unknown.",
         "--json prints one agentik.doctor/1 object; the exit code stays the same.",
     ),
     "describe": (
@@ -95,7 +109,9 @@ def describe_answer():
         "schema": "agentik.describe/1", "ok": True, "tool": "consult", "version": VERSION,
         "summary": "Checks the files agents load and keep with the suite's own checkers.",
         "repo": "agentik-dev/agentik-consult", "plugin": "consult@agentik",
-        "needs": [],
+        "needs": [{"name": name, "kind": "program", "optional": True,
+                   "why": "check runs its checkers; without it they are unknown rows"}
+                  for name in TOOLS],
         "verbs": [{"name": name, "summary": summary, "top": False} for name, summary in VERBS],
         "reads": [{"kind": "doctor", "name": "doctor", "argv": ["doctor", "--json"]}],
     }
@@ -128,6 +144,19 @@ def cmd_describe(t, rest):
     return 0
 
 
+def cmd_check(t, rest):
+    paths, as_json = [], False
+    for word in rest:
+        if word == "--json" and not as_json:
+            as_json = True
+        elif word.startswith("-"):
+            return _bad_option(t, "check", word)
+        else:
+            paths.append(word)
+    from . import check
+    return check.run_check(t, paths, as_json, os.environ)
+
+
 def cmd_doctor(t, rest):
     for word in rest:
         if word != "--json" or rest.count(word) > 1:
@@ -155,7 +184,7 @@ def cmd_install_cli(t, rest):
     return agentik_install.install_cli(prefix, force=force, takes_force=True)
 
 
-COMMANDS = {"doctor": cmd_doctor, "describe": cmd_describe, "install-cli": cmd_install_cli}
+COMMANDS = {"check": cmd_check, "doctor": cmd_doctor, "describe": cmd_describe, "install-cli": cmd_install_cli}
 
 
 def main(argv=None, out=None, err=None, env=None):
