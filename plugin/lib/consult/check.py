@@ -23,6 +23,8 @@ from . import discover, table
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKERS = os.path.join(HERE, "checkers")
 OUT_BYTES = 1 << 20
+# seconds the pipes of a child killed at its wall are still read
+REAP = 3
 # the kinds no checker reads today, whose files get a note (R5)
 UNCHECKED = ("rule", "agents-md", "design")
 STATUSES = ("fail", "unknown", "warn", "note", "ok")
@@ -51,7 +53,20 @@ def bounded(argv, cwd, env, wall):
             os.killpg(child.pid, signal.SIGKILL)
         except OSError:
             pass
-        child.communicate()
+        try:
+            child.communicate(timeout=REAP)
+        except subprocess.TimeoutExpired:
+            # a process that left the group holds a pipe: the pipes are let go, and the child,
+            # the group's leader and killed with it, is waited for
+            for pipe in (child.stdout, child.stderr):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            try:
+                child.wait(timeout=REAP)
+            except subprocess.TimeoutExpired:
+                pass
         raise Timeout()
     decode = lambda b: b[:OUT_BYTES].decode("utf-8", errors="replace")
     return child.returncode, decode(out), decode(err)

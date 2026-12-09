@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,12 @@ e = spec.get(key, {})
 if e.get("git"):
     import subprocess
     subprocess.run(["git", "ls-files", "-co"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if e.get("escape") and os.fork() == 0:
+    # a grandchild that leaves the process group and holds the pipes past the wall
+    os.setsid()
+    open(e["escape"], "w").write(str(os.getpid()))
+    time.sleep(30)
+    os._exit(0)
 time.sleep(e.get("sleep", 0))
 sys.stdout.write(e.get("stdout", ""))
 sys.stderr.write(e.get("stderr", ""))
@@ -386,6 +393,26 @@ class Unknown(Base):
         # the other tool, from the stubs' folder, runs by its absolute path
         session = rows_of(got, "charter-check")
         self.assertEqual(session[0]["command"][0], os.path.join(self.stubs, table.SESSION))
+
+    def test_unknown_a_child_that_leaves_its_group_holds_check_a_bounded_time(self):
+        pid_file = os.path.join(self.tmp, "escaped.pid")
+
+        def reap():
+            try:
+                with open(pid_file) as fh:
+                    os.kill(int(fh.read()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        self.addCleanup(reap)
+        self.spec(CLEAN_SPEC, **{"render-lint": {"escape": pid_file, "sleep": 30}})
+        top = self.repo()
+        start = time.monotonic()
+        code, got = self.in_process([top], {"render-lint": 1})
+        # the wall of 1 s and the bound on the pipes' read, with a generous margin; the
+        # grandchild holds the pipes for 30 s
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual([r["status"] for r in rows_of(got, "render-lint")], ["unknown"])
+        self.assertEqual(code, 3)
 
     def test_unknown_a_fail_beside_an_unknown_exits_1(self):
         self.spec(CLEAN_SPEC, **{"render-lint": {"exit": 7},
