@@ -35,6 +35,9 @@ spec = json.load(open(os.environ["CONSULT_STUB_SPEC"]))
 a = sys.argv[1:]
 key = a[0] + ("-lint" if "--lint" in a else "-check" if a[0] == "render" else "")
 e = spec.get(key, {})
+if e.get("git"):
+    import subprocess
+    subprocess.run(["git", "ls-files", "-co"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(e.get("sleep", 0))
 sys.stdout.write(e.get("stdout", ""))
 sys.stderr.write(e.get("stderr", ""))
@@ -432,6 +435,26 @@ class Readonly(Base):
                                   "doclint", "charter-check", "description-bytes", "readme-top",
                                   "hygiene"})
         self.assertEqual(self.snapshot(top), before)
+
+    def test_readonly_the_repos_fsmonitor_command_never_runs(self):
+        # the repo's core.fsmonitor names a script of its own: no git call of this tool, of the
+        # five script copies or of the two tools (stubs that run git ls-files) may start it
+        marker = os.path.join(self.tmp, "fsmonitor-ran")
+        files = dict(CLEAN)
+        files["tools/fsmon"] = "#!/bin/sh\ntouch %s\nexit 0\n" % marker
+        top = self.repo(files=files)
+        os.chmod(os.path.join(top, "tools", "fsmon"), 0o755)
+        self.git(top, "add", "README.md")
+        self.git(top, "config", "core.fsmonitor", os.path.join(top, "tools", "fsmon"))
+        # the fixture holds: a plain read starts the program
+        subprocess.run(["git", "-C", top, "ls-files", "-co"], env=self.env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(os.path.exists(marker))
+        os.remove(marker)
+        self.spec({k: dict(v, git=True) for k, v in CLEAN_SPEC.items()})
+        p, got = self.check_json(top)
+        self.assertEqual(len(rows_of(got, "hygiene")), 1, got["checks"])
+        self.assertFalse(os.path.exists(marker), "the repo's fsmonitor command ran")
 
     def test_readonly_a_temp_home_gains_no_file_outside_the_cache(self):
         top = self.repo()

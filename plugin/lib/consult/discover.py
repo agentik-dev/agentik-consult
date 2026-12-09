@@ -1,9 +1,9 @@
 """`check`'s discovery (packet c1-check R1, R2): which repositories a PATH names, which files
 each holds, and the kind of each file by its path.
 
-Git runs as `git -C <folder>` with `GIT_OPTIONAL_LOCKS=0` and the caller's own repository
-variables dropped, so no read takes the index lock or answers for another repository. Nothing
-here writes a file.
+Git runs as `git -c core.fsmonitor=false -C <folder>` with `GIT_OPTIONAL_LOCKS=0` and the
+caller's own repository variables dropped, so no read takes the index lock, answers for another
+repository or starts a program the repository's configuration names. Nothing here writes a file.
 """
 
 import os
@@ -15,6 +15,10 @@ from .table import LEDGER_FILES, LEDGER_FOLDER
 
 # the git variables that would aim a read at another repository than the folder named
 GIT_DROP = agentik_records.LOCAL_ENV
+# the configuration under which a read of git starts no program the repo names: an index read
+# (`ls-files`) runs `core.fsmonitor`'s command; each git call carries it as `-c`, and each child
+# inherits it through GIT_CONFIG_COUNT, so the script copies and the two tools read under it
+NO_PROGRAM = (("core.fsmonitor", "false"),)
 
 # the kinds, in the order a file is tried against them (R2 and the brief's list)
 KINDS = ("claude-md", "agents-md", "rule", "ledger", "backlog", "charter", "packet", "design",
@@ -27,15 +31,22 @@ class Refused(Exception):
 
 
 def git_env(env):
-    out = {k: v for k, v in env.items() if k not in GIT_DROP}
+    """`env` less the repository variables and the inherited config items, with no optional
+    lock and NO_PROGRAM's items as the only config items."""
+    out = {k: v for k, v in env.items() if k not in GIT_DROP
+           and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
     out["GIT_OPTIONAL_LOCKS"] = "0"
+    out["GIT_CONFIG_COUNT"] = str(len(NO_PROGRAM))
+    for n, (key, value) in enumerate(NO_PROGRAM):
+        out["GIT_CONFIG_KEY_%d" % n], out["GIT_CONFIG_VALUE_%d" % n] = key, value
     return out
 
 
 def git(folder, env, *args):
     """(exit code, stdout) of `git -C folder args`; (127, "") where git cannot start."""
+    items = [w for key, value in NO_PROGRAM for w in ("-c", "%s=%s" % (key, value))]
     try:
-        p = subprocess.run(["git", "-C", folder] + list(args), env=git_env(env),
+        p = subprocess.run(["git"] + items + ["-C", folder] + list(args), env=git_env(env),
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, timeout=30)
     except (OSError, subprocess.SubprocessError):

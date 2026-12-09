@@ -4,8 +4,9 @@ R1 to R7; ADR 1.1 to 1.3).
 Each PATH answers its repository's top (discover.py); each checker of the table (table.py) that
 applies runs as a child: another tool's command is the first `agentik-<tool>` on PATH, and a
 script checker is this plugin's own copy under `checkers/`, run by this interpreter with `-B`.
-A child gets stdin /dev/null, `PYTHONDONTWRITEBYTECODE=1`, `GIT_OPTIONAL_LOCKS=0`, its own
-process group and a wall, after which the group is killed. No file of the repo under review is
+A child gets stdin /dev/null, `PYTHONDONTWRITEBYTECODE=1`, `GIT_OPTIONAL_LOCKS=0`,
+`core.fsmonitor=false` as its only git config item from the environment, its own process group
+and a wall, after which the group is killed. No file of the repo under review is
 executed, and nothing is written.
 """
 
