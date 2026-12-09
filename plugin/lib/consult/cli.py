@@ -1,6 +1,6 @@
 """The command line of agentik-consult (CLI style guide sections 1 and 4.7; GUIDE section 10).
 
-    agentik-consult --help | --version | help [VERB]
+    agentik-consult --help | --version | version | help [VERB]
     agentik-consult check [PATH...] [--json]
     agentik-consult describe --json
     agentik-consult doctor [--json]
@@ -91,7 +91,8 @@ def top_help():
         "",
         "options:",
         "  -h, --help    this list",
-        "  --version     the version, which `doctor` compares with the command on PATH",
+        "  --version     the version, which `doctor` compares with the command on PATH;",
+        "                `version` prints the same",
         "",
     ]
     lines += list(EXITS)
@@ -213,8 +214,10 @@ def _run(t, argv):
         if rest[0] in NAMES:
             return _page(t, verb_help(rest[0]))
         return _unknown_verb(t, rest[0])
-    if first == "--version":
+    if first in ("--version", "version"):
         if rest:
+            if first == "version":
+                return _refuse(t, "usage.version")
             return _bad_option(t, None, rest[0])
         t.out.write("%s %s" % (TOOL, VERSION))
         return 0

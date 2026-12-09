@@ -54,13 +54,13 @@ def _home(env):
     return env.get("HOME") or os.path.expanduser("~")
 
 
-def bounded(argv, env, timeout=TIMEOUT):
+def bounded(argv, env, timeout=None):
     """(exit code, stdout as text) of `argv`, in a session of its own, stdin /dev/null and
     stderr dropped; its process group is killed at `timeout` and TimeoutExpired raised."""
     child = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, env=dict(env), start_new_session=True)
     try:
-        data, _ = child.communicate(timeout=timeout)
+        data, _ = child.communicate(timeout=TIMEOUT if timeout is None else timeout)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -106,7 +106,12 @@ def check_tool(env):
                 % (found, TIMEOUT), "%s --version" % TOOL)
     except (OSError, ValueError) as exc:
         return "unknown", "%s --version failed: %s" % (found, exc), "%s --version" % TOOL
-    match = re.search(r"(\d+\.\d+\.\d+\S*)\s*$", said.strip()) if code == 0 else None
+    if code != 0 or not said.strip():
+        # review 1 N4: a version that cannot be read is unknown, never a warn
+        return ("unknown", "%s --version %s; its version unread"
+                % (found, "exit %d" % code if code != 0 else "printed nothing"),
+                "%s --version" % TOOL)
+    match = re.search(r"(\d+\.\d+\.\d+\S*)\s*$", said.strip())
     if match and match.group(1) == VERSION:
         return "ok", "%s %s" % (found, VERSION), None
     have = "version %s" % match.group(1) if match else "a version it does not name"

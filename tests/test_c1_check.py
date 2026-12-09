@@ -486,5 +486,53 @@ class Plug(Base):
         self.assertEqual(rows[table.SESSION], ("warn", table.REMEDY[table.SESSION]))
 
 
+AUDIT = r"""
+import os, sys
+root = sys.argv[1]
+def hook(event, args):
+    if event in ("subprocess.Popen", "os.exec", "os.fork", "os.forkpty", "os.posix_spawn",
+                 "os.spawn", "os.system", "socket.__new__", "socket.connect"):
+        raise SystemExit("started: " + event)
+    if event == "open" and len(args) > 1 and isinstance(args[0], str):
+        mode = args[1] if isinstance(args[1], str) else ""
+        flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+        writes = any(c in mode for c in "wax+") or flags & (os.O_WRONLY | os.O_RDWR)
+        if writes and os.path.realpath(args[0]).startswith(root):
+            raise SystemExit("wrote: " + args[0])
+sys.addaudithook(hook)
+from consult import cli
+sys.exit(cli.main(["describe", "--json"]))
+"""
+
+
+class Riders(Base):
+    def test_riders_describe_starts_no_process_and_writes_nothing_beside_the_code(self):
+        p = subprocess.run([sys.executable, "-B", "-c", AUDIT, ROOT], env=dict(
+            self.env, PYTHONPATH=LIB), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(json.loads(p.stdout)["schema"], "agentik.describe/1")
+
+    def test_riders_a_claude_past_the_timeout_gives_unknown_rows(self):
+        self.stub("claude", "#!/bin/sh\nsleep 5\n")
+        was = doctor.TIMEOUT
+        doctor.TIMEOUT = 1
+        self.addCleanup(setattr, doctor, "TIMEOUT", was)
+        rows = {name: status for name, status, _, _ in doctor.run_checks(self.env)}
+        self.assertEqual((rows["marketplace"], rows["plugin"]), ("unknown", "unknown"))
+
+    def test_riders_an_unread_version_is_unknown(self):
+        for body in ("exit 1", "exit 0"):
+            self.stub("agentik-consult", "#!/bin/sh\n%s\n" % body)
+            status = doctor.check_tool(self.env)[0]
+            self.assertEqual(status, "unknown", body)
+
+    def test_riders_version_verb_prints_what_the_option_prints(self):
+        a, b = self.run_tool("version"), self.run_tool("--version")
+        self.assertEqual((a.returncode, a.stdout, a.stderr), (0, b.stdout, ""))
+        self.assertEqual(self.run_tool("version", "x").returncode, 2)
+        self.assertIn("version", self.run_tool("--help").stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

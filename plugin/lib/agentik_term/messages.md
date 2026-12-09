@@ -14,5 +14,6 @@ This catalogue is the tool's own, not a vendored copy: scripts/sync wrote it onc
 - `usage.top_option`: agentik-consult: no option '{word}' here; agentik consult --help
 - `usage.top_option_shape`: agentik-consult: no such option here; agentik consult --help
 - `usage.check_path`: agentik-consult: check: {path} is in no git repository and holds no checkout; nothing was run
+- `usage.version`: agentik-consult: version takes no word; agentik consult --help
 - `check.repo`: {path}
 - `check.count`: {path}: {files} files ({kinds}); {checkers} checkers run; {rows}
