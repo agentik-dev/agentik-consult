@@ -41,6 +41,9 @@ BLOCK_MARK = "<!-- BEGIN GENERATED: %s -->" % LEDGER_FOLDER
 FILE_LINE = re.compile(r"^\S[^:]*:\d+: ")            # `file:line: message`
 ADR_LINE = re.compile(r"^ADR \d+: ")
 RENDER_WARNING = re.compile(r"^render: warning: ")
+# n8: the ledger tool's warning about the user's own edit-gates file describes the machine,
+# not the repo: check shows it once a run, apart from the repos' rows
+MACHINE_WARNING = re.compile(r"^render: warning: \S*/\.claude/edit-gates\b")
 RENDER_LINE = re.compile(r"^render: ")
 SIZE_LINE = re.compile(r"^render: \S.* loads [\d,]+ B\b")
 BLOCK_SIZE = re.compile(r"^render: the block for \S.* is [\d,]+ B\b")
@@ -101,9 +104,12 @@ def ledger_format(path):
     return "1"
 
 
+MACHINE_RULES = [(MACHINE_WARNING, "machine"), (RENDER_WARNING, "warn")]
+
+
 def classify(text, rules, finding):
     """Rows of `text`'s lines by `rules`, (pattern, what) pairs tried in order, `what` one of
-    `fail`, `warn`, `note` or `skip`. A `fail` line on a passing exit is a `warn`, since the
+    `fail`, `warn`, `note`, `skip` or `machine` (n8). A `fail` line on a passing exit is a `warn`, since the
     verdict is the checker's; a line no rule knows is a `fail` on a finding exit and a `warn`
     on a passing one, never dropped (R5)."""
     rows = []
@@ -165,7 +171,7 @@ def runs_render_lint(repo):
 def parse_render_lint(run, code, out, err, finding):
     rules = [(FILE_LINE, "fail"), (ADR_LINE, "fail"), (OVER, "fail"), (BLOCK_SIZE, "skip"),
              (SIZE_LINE, "skip")]
-    return classify(out, rules, finding) + classify(err, [(RENDER_WARNING, "warn")], finding)
+    return classify(out, rules, finding) + classify(err, MACHINE_RULES, finding)
 
 
 def runs_render_check(repo):
@@ -192,7 +198,7 @@ def parse_render_check(run, code, out, err, finding):
         rows.append(("fail" if finding else "warn", head, head))
     rules = [(FILE_LINE, "fail"), (ADR_LINE, "fail"), (SIZE_LINE, "skip"), (RENDER_LINE, "fail")]
     rows += classify("\n".join(rest), rules, finding)
-    return rows + classify(err, [(RENDER_WARNING, "warn")], finding)
+    return rows + classify(err, MACHINE_RULES, finding)
 
 
 def runs_audit(repo):

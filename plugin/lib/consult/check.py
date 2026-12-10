@@ -239,6 +239,18 @@ def unread_row(folder, child, why):
             "checker": None, "file": child, "line": None, "command": None}
 
 
+def machine_rows(found):
+    """n8: each line a checker gave about this machine, not a repo, once a run: a warn row of
+    no repo, named `machine`, the first run that gave it its command."""
+    rows, seen = [], set()
+    for r in found:
+        if r["detail"] in seen:
+            continue
+        seen.add(r["detail"])
+        rows.append(dict(r, name="machine", status="warn", repo=None, kind=None, file=None))
+    return rows
+
+
 def run_check(t, paths, as_json, env, walls=None):
     walls = walls or {}
     unread = []
@@ -249,12 +261,17 @@ def run_check(t, paths, as_json, env, walls=None):
         return 2
     every, listing, reports = [], [], []
     ctx = context(env, tops)
+    machine = []
     for top in tops:
         rows, files, ran = check_repo(top, env, walls, tops, ctx)
+        machine += [r for r in rows if r["status"] == "machine"]
+        rows = [r for r in rows if r["status"] != "machine"]
         every += rows
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
                      "bytes": f.bytes, "tokens": f.tokens} for f in files]
         reports.append((top, rows, counting(top, files, ran, rows)))
+    machine = machine_rows(machine)
+    every = machine + every
     held = {}  # one report a folder, however many of its children are not checked (N8)
     for folder, child, why in unread:
         every.append(unread_row(folder, child, why))
@@ -272,6 +289,9 @@ def run_check(t, paths, as_json, env, walls=None):
             payload["unknown"] = statuses.count("unknown")
         t.json(payload)
         return code
+    if machine:
+        t.line("check.machine")
+        t.table([(r["status"], [r["name"], cut(r["detail"])], None) for r in machine])
     for top, rows, count in reports:
         shown = [r for r in rows if r["status"] != "ok"]
         if shown:

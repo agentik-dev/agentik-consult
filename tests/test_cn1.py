@@ -87,5 +87,21 @@ class N7Mutations(c1.Base):
             self.assertEqual(r["command"][:2], [sys.executable, "-B"], r)
 
 
+class N8Machine(c1.Base):
+    def test_n8_the_edit_gates_warning_shows_once_a_run_apart_from_the_repos(self):
+        warned = c1.RECORDED["render-lint warning"]
+        self.spec(c1.CLEAN_SPEC, **{"render-lint": warned, "render-check": dict(
+            c1.CLEAN_SPEC["render-check"], stderr=warned["stderr"])})
+        tops = [self.repo(name=n) for n in ("widgets", "gadgets")]
+        line = warned["stderr"].strip()
+        _, got = self.in_process(tops, {})
+        rows = [r for r in got["checks"] if r["detail"] == line]
+        self.assertEqual([(r["name"], r["status"], r["repo"]) for r in rows],
+                         [("machine", "warn", None)])
+        p = self.run_tool("check", *tops)
+        self.assertEqual(p.stdout.count(line), 1, p.stdout)
+        self.assertLess(p.stdout.index(line), p.stdout.index(tops[0]))
+
+
 if __name__ == "__main__":
     unittest.main()
