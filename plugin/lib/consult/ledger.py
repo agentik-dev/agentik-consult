@@ -10,8 +10,9 @@ Each proposal is proved by the tool that owns the ledger: it becomes one argv of
 holding the ledger's files and the CLAUDE.md beside it, committed once, so no proposal's answer
 changes another's. What `new` accepts is kept with its change alone: a file it created whole, and
 of a file it changed, a unified diff against the copy's original; `render --lint` then runs in that
-copy. What it refuses is a `refused` finding with its sentence. Nothing runs in the repo under review: the person runs the
-commands `<repo>/<ledger>.proposals.txt` lists, at the repo's top.
+copy. What it refuses, or a proposal with a line break in a field, is a `refused` finding with
+its sentence. Nothing runs in the repo under review: the person runs the commands
+`<repo>/<ledger>.proposals.txt` lists, at the repo's top.
 """
 
 import difflib
@@ -195,6 +196,29 @@ def parse_reply(text, allowed):
 
 # --- the proposals, proved by the ledger tool (R5) ------------------------------------------
 
+def broken(value):
+    return bool(value) and value.splitlines()[0] != value
+
+
+def line_break(p):
+    """This tool's sentence where a field of proposal `p` that becomes a word of `new` holds a
+    line break, else None: a command of the proposals is one line (N1, part of R4's shape)."""
+    fields = [(key, p[key]) for key in TEXT_FIELDS]
+    for k, o in enumerate(p["options"], 1):
+        fields += [("option %d's label" % k, o["label"]), ("option %d's effect" % k, o["effect"])]
+    fields += [("statement %d" % k, s) for k, s in enumerate(p["statements"], 1)]
+    fields += [("retired id %d" % k, r) for k, r in enumerate(p["retires"], 1)]
+    for name, value in fields:
+        if broken(value):
+            return ("agentik-consult: the proposal's %s holds a line break, and each command of "
+                    "the proposals is one line, so new was not run for it" % name)
+    return None
+
+
+def one_line(text):
+    return " ".join(text.split())
+
+
 def new_words(p):
     """The words of `new` for proposal `p`, after the verb (R5)."""
     words = ["--title", p["title"], "--stands", p["stands"], "--choice", p["choice"]]
@@ -348,6 +372,11 @@ def prove(proposals, top, ctx, folder):
     results = []
     for n, p in enumerate(proposals, 1):
         got = {"n": n, "proposal": p}
+        said = line_break(p)
+        if said:
+            got.update(verdict=REFUSED, sentence=said)
+            results.append(got)
+            continue
         try:
             copy = temp_copy(top, ctx["out"], ctx["env"])
         except Copy as exc:
@@ -405,12 +434,12 @@ def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt)
     done = {r["n"]: r for r in results}
     for n, p in enumerate(proposals, 1):
         r = done.get(n)
-        lines += ["", "## Proposal %d: %s" % (n, p["title"]), ""]
+        lines += ["", "## Proposal %d: %s" % (n, one_line(p["title"])), ""]
         if r is None:
             lines += ["Not proved: %s. It has no line in the commands." % why, ""]
         elif r["verdict"] == REFUSED:
-            lines += ["`new` refused it in the temp copy, so it is a `refused` finding and has "
-                      "no line in the commands:", ""] + block([r["sentence"]]) + [""]
+            lines += ["It was refused, so it is a `refused` finding and has no line in the "
+                      "commands:", ""] + block([r["sentence"]]) + [""]
         else:
             lines += ["`new` accepted it in the temp copy:", ""] + block(r["said"]) + [""]
             lines += (["Its warnings:", ""] + block(r["warnings"]) + [""]) if r["warnings"] \
@@ -454,7 +483,7 @@ def review_ledger(top, rel, rows, ctx):
     results, why = prove(proposals, top, ctx, base + ".proposals") if proposals else ([], None)
     found = len(findings)
     refused = [r for r in results if r["verdict"] == REFUSED]
-    findings += [{"lines": "", "first_words": r["proposal"]["title"], "name": REFUSED,
+    findings += [{"lines": "", "first_words": one_line(r["proposal"]["title"]), "name": REFUSED,
                   "test": None, "detail": r["sentence"],
                   "action": "Reword the proposal; it has no line in the commands."}
                  for r in refused]

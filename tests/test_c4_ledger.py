@@ -385,6 +385,34 @@ class Proposals(LedgerBase):
             page = fh.read()
         self.assertEqual(page.count("`render --lint` in its copy:"), 2, page)
 
+    def test_proposals_a_line_break_in_a_field_is_refused_and_the_others_run(self):
+        # N1 of review 1: each text field `new` takes, an option's label or effect, a statement
+        # and a retired id; the proposal is a refused finding and has no line in the commands
+        breaks = [dict(MERGE, title="One colour log\nrm -rf ~"),
+                  dict(MERGE, recommend="Merge.\r\nNow."),
+                  dict(MERGE, options=[{"label": "Merge", "effect": "one\nlog"},
+                                       MERGE["options"][1]]),
+                  dict(MERGE, options=[{"label": "Me\nrge", "effect": "e"},
+                                       MERGE["options"][1]]),
+                  dict(MERGE, statements=["The painter MUST log\neach colour."]),
+                  dict(MERGE, retires=["1.2\n3.1"])]
+        top = self.repo(files=FORMAT2)
+        self.harness(stdout=answer(fenced(dict(GOOD, proposals=breaks + [DRYING]))))
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [r] = got["checks"]
+        self.assertEqual((r["proposals"], r["refused"]), (7, 6), r["detail"])
+        self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
+                          for c in self.tool_calls("new")], ["Drying time"])
+        with open(self.where(top, LED + ".proposals.txt")) as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("'Drying time'", lines[0])
+        with open(r["output"]) as fh:
+            page = fh.read()
+        self.assertEqual(page.count("holds a line break"), 12, page)  # the table and the section
+        self.assertIn("## Proposal 1: One colour log rm -rf ~\n", page)
+
     def test_proposals_with_no_ledger_tool_the_row_is_unknown_and_the_page_kept(self):
         top = self.repo(files=FORMAT2)
         os.remove(os.path.join(self.stubs, table.LEDGER_TOOL))
