@@ -26,13 +26,22 @@ AGENTS_CEILING = 3000
 # An estimate, never a count: about four bytes a token for English text; no tokenizer is run.
 BYTES_PER_TOKEN = 4
 
-# R3's shapes. A fence opens and closes a block whose spans are skipped; a span is one backtick
-# each side, on one line.
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# R3's shapes. A fence line is one whose text, after any leading `>` markers and spaces, opens
+# with three or more backticks or tildes (B5): it opens a block whose spans are skipped, closed by
+# the same marker. A span is one backtick each side, on one line.
+FENCE = re.compile(r"^[ >]*(`{3,}|~{3,})")
 SPAN = re.compile(r"(?<!`)`([^`]+)`(?!`)")
 SUFFIXES = (".md", ".py", ".json", ".yaml", ".yml", ".toml", ".sh", ".txt")
 NOT_PATH = re.compile(r"[\s<>*?${|]")
-LINE_SUFFIX = re.compile(r"(?::\d+)+$")
+# a `:N` line suffix and a `#...` anchor (N10), dropped before a path is looked for
+LINE_SUFFIX = re.compile(r"(?::\d+|#[^/#]*)+$")
+# the quotes a span may stand in, dropped first (N3): straight and curly
+QUOTES = "\"'\u201c\u201d\u2018\u2019"
+# the kinds in which a bare file name (no `/`) is read as a path (N3): a skill, an agent or a
+# command names the user's project, which this repo cannot answer for
+BARE = ("claude-md", "agents-md", "rule")
+# the file that marks a plugin's root, a base a reference resolves against (B3)
+PLUGIN = os.path.join(".claude-plugin", "plugin.json")
 # `agentik <tool> <verb>` or `agentik-<tool> <verb>`, at the span's start; the verb is the whole
 # next word, a letter first
 COMMAND = re.compile(r"^agentik([- ])([A-Za-z]+(?:-[A-Za-z]+)*)\s+([A-Za-z][A-Za-z0-9-]*)(?=\s|$)")
@@ -136,89 +145,106 @@ class Context(object):
         return names, None
 
 
+def lines(text):
+    """(line number, line) of `text`, split on `\\n` alone and a trailing `\\r` dropped, so a
+    number is the line an editor shows (B4)."""
+    for n, line in enumerate(text.split("\n"), 1):
+        yield n, line[:-1] if line.endswith("\r") else line
+
+
 def spans(text):
     """(line number, span) for each inline code span of `text` outside a fenced block."""
     fence = None
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in lines(text):
         opened = FENCE.match(line)
         if fence is None:
             if opened:
                 fence = opened.group(1)
                 continue
         else:
-            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence) \
-                    and not line.strip().strip(fence[0]):
+            marker = opened.group(1) if opened else ""
+            if marker[:1] == fence[0] and len(marker) >= len(fence) and \
+                    not line[opened.end():].strip():
                 fence = None
             continue
         for m in SPAN.finditer(line):
             yield n, m.group(1)
 
 
-def path_of(token):
-    """`token` as a path to look for, or None where it has no path's shape (R3 item 1)."""
+def unquote(token):
+    """`token` with the quotes it stands in dropped (N3)."""
+    if len(token) >= 2 and token[0] in QUOTES and token[-1] in QUOTES:
+        return token[1:-1].strip()
+    return token
+
+
+def path_of(token, kind=None):
+    """`token` as a path to look for, or None where it has no path's shape (R3 item 1, N3) in a
+    file of `kind`."""
     if NOT_PATH.search(token) or "://" in token or token.startswith("-"):
         return None
-    if "/" not in token and not LINE_SUFFIX.sub("", token).endswith(SUFFIXES):
-        return None
-    # a slash command or skill name (`/help`, `/plugin:skill`) is no path
-    if token.startswith("/") and "/" not in token[1:] and \
-            not LINE_SUFFIX.sub("", token).endswith(SUFFIXES):
-        return None
     # `@path` is an instruction file's import of `path`
-    path = LINE_SUFFIX.sub("", token).rstrip("/")
-    if path.startswith("@"):
-        path = path[1:]
-    return path or None
+    bare = LINE_SUFFIX.sub("", token[1:] if token.startswith("@") else token)
+    suffixed = bare.endswith(SUFFIXES)
+    if "/" not in bare:
+        return bare if suffixed and kind in BARE else None
+    # one `/`, no suffix, no trailing `/`: a branch, a media type, an owner's repo, `and/or`,
+    # a slash command (`/help`, `/plugin:skill`)
+    if bare.count("/") == 1 and not suffixed and not bare.endswith("/"):
+        return None
+    # a first segment with a dot and no suffix of its own is a host (`example.com/a.md`)
+    first = bare.split("/")[0]
+    if first not in (".", "..") and "." in first.lstrip(".") and not first.endswith(SUFFIXES):
+        return None
+    return bare.rstrip("/") or None
 
 
-def tails(repo):
-    """Every tail of every listed file's path and of its folders (`a/b/c.md` gives `c.md`,
-    `b/c.md`, `a/b/c.md`, `b`, `a/b` and `a`), from the listing already read: a relative
-    reference that names a file or folder of the repo by its last parts resolves (row 8's
-    misreads: a skill naming `corpus/x.yaml` from the plugin's root, a bare script name)."""
-    out = set()
-    for f in repo.files:
-        parts = f.rel.split("/")
-        for end in range(1, len(parts) + 1):
-            for start in range(end):
-                out.add("/".join(parts[start:end]))
-    return out
+def plugin_root(f):
+    """The plugin root that holds `f`: the nearest folder above it, up to its base, with a
+    `.claude-plugin/plugin.json`, looked for with `os.path.exists` alone; None where none."""
+    folder = os.path.dirname(f.path)
+    while True:
+        if os.path.exists(os.path.join(folder, PLUGIN)):
+            return folder
+        up = os.path.dirname(folder)
+        if folder == f.base or up == folder or not folder.startswith(f.base):
+            return None
+        folder = up
 
 
-def resolves(path, bases, home, listed=()):
-    """Whether `path` exists, read with `os.path.exists` alone or found among the listing's
-    tails; None where it cannot be judged (a `~` path with no home, or `~user`)."""
+def resolves(path, bases, home):
+    """Whether `path` exists, read with `os.path.exists` alone against `bases`; None where it
+    cannot be judged (a `~` path with no home, or `~user`)."""
     if path.startswith("~"):
         if not path.startswith("~/") or not home:
             return None
         return os.path.exists(os.path.join(home, path[2:]))
     if os.path.isabs(path):
         return os.path.exists(path)
-    if any(os.path.exists(os.path.join(base, path)) for base in bases):
-        return True
-    norm = os.path.normpath(path)
-    return not norm.startswith("..") and norm in listed
+    return any(os.path.exists(os.path.join(base, path)) for base in bases)
 
 
-def stale(repo, f, data, ctx, commands, listed=()):
+def stale(repo, f, data, ctx, commands):
     """R3 over one file: a warn row for each path that does not resolve; each suite command
     goes to `commands`, by the command that answers its verbs, for `verbs_rows`."""
     rows = []
     text = data.decode("utf-8", errors="replace")
     bases = []
-    for base in (os.path.dirname(f.path), f.base, repo.top, repo.records):
+    # the bases, exactly (B3): the file's folder, the top, the records folder where the
+    # records are out, the plugin root that holds the file; `~/` reads the given home
+    for base in (os.path.dirname(f.path), repo.top, repo.records, plugin_root(f)):
         if base and base not in bases:
             bases.append(base)
     for n, token in spans(text):
-        token = token.strip()
+        token = unquote(token.strip())
         m = COMMAND.match(token)
         if m:
             form, word, verb = m.groups()
             commands.setdefault(SUITE + "-" + word, []).append(
                 (f, n, m.group(0), form == " ", word, verb))
             continue
-        path = path_of(token)
-        if path and resolves(path, bases, ctx.home(), listed) is False:
+        path = path_of(token, f.kind)
+        if path and resolves(path, bases, ctx.home()) is False:
             rows.append(warn(repo, f, n, token))
     return rows
 
@@ -259,7 +285,7 @@ def verbs_rows(repo, ctx, commands):
 def check_repo(repo, ctx):
     """The rows of these rules for one repository, `ctx` the run's Context; each file of a
     LOADED kind gains its counts (`bytes`, `tokens`) and `consult` among its checkers."""
-    rows, commands, listed = [], {}, tails(repo)
+    rows, commands = [], {}
     # a file is counted and read once by its real path (N9): a name that links to a file
     # already counted adds nothing to the totals, and R2 judges the file once, by the first
     # of its names that is an AGENTS.md; the name that is no link is the one counted
@@ -282,7 +308,7 @@ def check_repo(repo, ctx):
         f.bytes, f.tokens = len(data), tokens(len(data))
         judged = [g for g in same if g.rel.split("/")[-1] == AGENTS_MD]
         rows += ceiling(repo, judged[0], f.bytes) if judged else []
-        rows += stale(repo, f, data, ctx, commands, listed)
+        rows += stale(repo, f, data, ctx, commands)
     return rows + verbs_rows(repo, ctx, commands)
 
 

@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 from tests.test_c1_check import CLEAN, RECORDED, STUB, Base, Readonly, rows_of, write
 from consult import gaps, table  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
@@ -180,19 +181,81 @@ class References(Base):
         self.assertEqual(consult(got), [
             ("warn", "sub/CLAUDE.md:1: reference `far.md` does not resolve")])
 
-    def test_references_the_listing_s_tails_and_an_import_resolve(self):
-        # row 8's misreads: a skill names `corpus/x.yaml` from its plugin's root, a script by
-        # its bare name, and an instruction file imports a path with `@`
-        text = ("# W\n\n`corpus/x.yaml`, `paint.sh`, `@docs/here.md`, `scripts/`\n"
-                "`corpus/gone.yaml`, `../outside.md`\n")
-        files = with_top(text)
-        files.update({"plugin/corpus/x.yaml": "x: 1\n", "plugin/scripts/paint.sh": "true\n",
-                      "docs/here.md": "# Here\n"})
+    def test_references_the_plugin_root_and_an_import_resolve(self):
+        # row 8's misread: a skill names `corpus/x.yaml` from its plugin's root (the nearest
+        # folder above it with .claude-plugin/plugin.json); an instruction file imports with `@`
+        skill = "---\nname: paint\ndescription: Paint.\n---\n\n`corpus/x.yaml`, `corpus/gone.yaml`\n"
+        files = with_top("# W\n\n`@docs/here.md`, `../outside.md`\n")
+        files.update({"plugin/corpus/x.yaml": "x: 1\n", "docs/here.md": "# Here\n",
+                      "plugin/.claude-plugin/plugin.json": "{}\n",
+                      "plugin/skills/paint/SKILL.md": skill})
         top = self.repo(files=files)
         _, got = self.check_json(top)
         self.assertEqual(consult(got), [
-            ("warn", "CLAUDE.md:4: reference `corpus/gone.yaml` does not resolve"),
-            ("warn", "CLAUDE.md:4: reference `../outside.md` does not resolve")])
+            ("warn", "CLAUDE.md:3: reference `../outside.md` does not resolve"),
+            ("warn", "plugin/skills/paint/SKILL.md:6: reference `corpus/gone.yaml` does not "
+             "resolve")])
+
+    def test_references_only_the_ruled_bases_resolve(self):
+        # B3: a stale path is caught though a file elsewhere in the repo ends with its parts
+        text = "# W\n\n`docs/gone.md`, `gone.md`, `skills/paint/SKILL.md`\n"
+        files = with_top(text)
+        files["vendor/old/docs/gone.md"] = "x\n"
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `%s` does not resolve" % t)
+            for t in ("docs/gone.md", "gone.md", "skills/paint/SKILL.md")])
+
+    def test_references_lines_are_counted_on_newlines_alone(self):
+        # B4: a form feed, U+2028 and a lone or paired \r split no line
+        text = ("# W\n\nalpha\x0cbeta gamma\rdelta\r\n`docs/gone1.md`\r\nx\x85y\n"
+                "`docs/gone2.md`\n")
+        top = self.repo(files=with_top(text))
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:4: reference `docs/gone1.md` does not resolve"),
+            ("warn", "CLAUDE.md:6: reference `docs/gone2.md` does not resolve")])
+
+    def test_references_a_fence_in_a_list_item_or_a_blockquote_is_skipped(self):
+        # B5: a fence after leading spaces or `>` markers; closed only by its own marker
+        text = ("# W\n\n1. Run this:\n\n    ```\n    cat `docs/inside.md`\n    ```\n\n"
+                "> ~~~\n> `docs/quoted.md`\n> ~~~\n\n```\n~~~\n`docs/still.md`\n```\n\n"
+                "`docs/after.md`\n")
+        top = self.repo(files=with_top(text))
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:18: reference `docs/after.md` does not resolve")])
+
+    def test_references_home_in_process_is_the_given_environments(self):
+        # N1: the HOME `check` is given, never the process's own
+        other = os.path.join(self.tmp, "process-home")
+        write(other, {"notes/y.md": "x\n"})
+        write(self.home, {"notes/x.md": "x\n"})
+        top = self.repo(files=with_top("# W\n\n`~/notes/x.md`, `~/notes/y.md`\n"))
+        with mock.patch.dict(os.environ, {"HOME": other}):
+            self.assertNotEqual(os.environ["HOME"], self.env["HOME"])
+            code, got = self.in_process([top], {})
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `~/notes/y.md` does not resolve")])
+        self.assertEqual(code, 0)
+
+    def test_references_misread_classes_are_no_paths(self):
+        # N3 and N10
+        text = ("# W\n\n`origin/main`, `text/plain`, `owner/repo`, `and/or`, `example.com/a.md`\n"
+                "`\"docs/q.md\"`, `“docs/here.md”`, `'docs/here.md'`, `docs/`\n"
+                "`docs/here.md#L12`, `docs/here.md#usage`, `docs/gone.md#L3`, `.claude/gone.md`\n"
+                "`AGENTS.md`, `docs/here.md:4#x`\n")
+        skill = "---\nname: paint\ndescription: Paint.\n---\n\nEdit `AGENTS.md` and `notes.md`.\n"
+        files = with_top(text)
+        files.update({"docs/here.md": "# Here\n", "plugin/skills/paint/SKILL.md": skill})
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:4: reference `docs/q.md` does not resolve"),
+            ("warn", "CLAUDE.md:5: reference `docs/gone.md#L3` does not resolve"),
+            ("warn", "CLAUDE.md:5: reference `.claude/gone.md` does not resolve"),
+            ("warn", "CLAUDE.md:6: reference `AGENTS.md` does not resolve")])
 
 
 class Verbs(Base):
