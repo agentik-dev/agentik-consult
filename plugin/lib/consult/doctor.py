@@ -8,6 +8,9 @@ Rows, by the sibling ledger tool's ids and wording where the subject is the same
   out or cannot start is unknown.
 - marketplace: `agentik` among what `claude plugin marketplace list --json` prints.
 - plugin: `consult@agentik` among what `claude plugin list --json` prints, and enabled.
+- one row for each of the two suite tools whose checkers `check` runs (table.TOOLS), by the
+  command's name: on PATH, else a warn with the tool's install line, since `check` then gives
+  their checkers' rows unknown.
 
 For the two `claude` rows: no `claude` on PATH is a warn, since nothing lists either; absent
 from the list is a warn with the line that adds it, as the sibling has it; a list that times
@@ -29,6 +32,7 @@ import sys
 from agentik_term import term
 
 from . import VERSION
+from .table import REMEDY, TOOLS
 
 TOOL = "agentik-consult"
 MARKETPLACE = "agentik"
@@ -50,13 +54,13 @@ def _home(env):
     return env.get("HOME") or os.path.expanduser("~")
 
 
-def bounded(argv, env, timeout=TIMEOUT):
+def bounded(argv, env, timeout=None):
     """(exit code, stdout as text) of `argv`, in a session of its own, stdin /dev/null and
     stderr dropped; its process group is killed at `timeout` and TimeoutExpired raised."""
     child = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, env=dict(env), start_new_session=True)
     try:
-        data, _ = child.communicate(timeout=timeout)
+        data, _ = child.communicate(timeout=TIMEOUT if timeout is None else timeout)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -102,7 +106,12 @@ def check_tool(env):
                 % (found, TIMEOUT), "%s --version" % TOOL)
     except (OSError, ValueError) as exc:
         return "unknown", "%s --version failed: %s" % (found, exc), "%s --version" % TOOL
-    match = re.search(r"(\d+\.\d+\.\d+\S*)\s*$", said.strip()) if code == 0 else None
+    if code != 0 or not said.strip():
+        # review 1 N4: a version that cannot be read is unknown, never a warn
+        return ("unknown", "%s --version %s; its version unread"
+                % (found, "exit %d" % code if code != 0 else "printed nothing"),
+                "%s --version" % TOOL)
+    match = re.search(r"(\d+\.\d+\.\d+\S*)\s*$", said.strip())
     if match and match.group(1) == VERSION:
         return "ok", "%s %s" % (found, VERSION), None
     have = "version %s" % match.group(1) if match else "a version it does not name"
@@ -166,11 +175,22 @@ def check_plugin(env):
     return "ok", "%s %s installed" % (PLUGIN, version), None
 
 
+def check_needed(env, name):
+    """One of the commands whose checkers `check` runs: on PATH, else a warn (R8)."""
+    found = shutil.which(name, path=env.get("PATH"))
+    if found:
+        return "ok", found, None
+    return ("warn", "`%s` not on PATH, so `check` gives its checkers' rows unknown" % name,
+            REMEDY[name])
+
+
 def run_checks(env=None):
     """[(name, status, detail, remedy)] in the order the read prints them."""
     env = os.environ if env is None else env
-    return [("python",) + check_python(), ("tool",) + check_tool(env),
-            ("marketplace",) + check_marketplace(env), ("plugin",) + check_plugin(env)]
+    return [
+        ("python",) + check_python(), ("tool",) + check_tool(env),
+        ("marketplace",) + check_marketplace(env), ("plugin",) + check_plugin(env),
+        ] + [(name,) + check_needed(env, name) for name in TOOLS]
 
 
 def _grade(statuses):

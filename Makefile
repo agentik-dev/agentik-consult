@@ -8,19 +8,19 @@ ifndef PY
 PY := $(shell pyenv which python3 2>/dev/null || command -v python3)
 endif
 export PY
-# hq entry 6: the plugin runs at a 3.9 floor on Apple's /usr/bin/python3.
+# The suite's build conventions: the plugin runs at a 3.9 floor on Apple's /usr/bin/python3.
 FLOOR ?= /usr/bin/python3
 
 .PHONY: check check-unlocked test lint doclint hygiene hygiene-range plugin-version-check \
-	descriptions validate readme-top ledger doctor install stamp
+	descriptions validate readme-top ledger doctor install stamp checkers copies
 
-# GUIDE section 5: one gate per tree (.check.lock), a 900 s wall, held off above load 4 x cores.
+# GUIDE section 5: one gate per tree (.check.lock), an 840 s wall under the gate's verify limit, held off above load 4 x cores.
 # A last stderr line `bounded: stop: lock|load|wall` is unrun, never red.
 check:
-	@$(PY) scripts/bounded --lock .check.lock --wall 900 --load 4 -- $(MAKE) check-unlocked
+	@$(PY) scripts/bounded --lock .check.lock --wall 840 --load 4 -- $(MAKE) check-unlocked
 
 # The hygiene scan runs last, so a red there still shows every other gate.
-check-unlocked: test lint doclint plugin-version-check descriptions validate readme-top ledger hygiene
+check-unlocked: copies test lint doclint plugin-version-check descriptions validate readme-top ledger hygiene
 
 test:
 	@echo "test: $(PY)"
@@ -29,13 +29,23 @@ test:
 	@echo "test: the floor, $(FLOOR)"
 	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=plugin/lib $(FLOOR) -m unittest discover -s tests -t .
 
-# The syntax of every file, then pyflakes over this repo's own code where the interpreter has it.
+# The syntax of every file, compiled in memory so no bytecode is written, then pyflakes over this repo's own code where the interpreter has it.
 lint:
 	PYTHONDONTWRITEBYTECODE=1 $(PY) -c 'import ast, sys; [ast.parse(open(f, encoding="utf-8").read(), f) for f in sys.argv[1:]]' plugin/lib/agentik-consult scripts/stamp
-	$(PY) -m compileall -q plugin/lib tests
+	PYTHONDONTWRITEBYTECODE=1 $(PY) -c 'import os, sys; [compile(open(os.path.join(d, f), encoding="utf-8").read(), os.path.join(d, f), "exec") for top in sys.argv[1:] for d, _, fs in os.walk(top) for f in fs if f.endswith(".py")]' plugin/lib tests
 	@if $(PY) -m pyflakes --version >/dev/null 2>&1; then \
 	echo "lint: pyflakes"; $(PY) -m pyflakes plugin/lib/consult tests; \
 	else echo "lint: pyflakes unrun, not installed for $(PY)"; fi
+
+# check runs this plugin's own copies of the five script checkers (packet c1-check R4):
+# `make checkers` writes them from scripts/, and `copies` fails with one line where one differs.
+CHECKER_COPIES = hygiene recordlint readme-top plugin-description-bytes doclint
+checkers:
+	@mkdir -p plugin/lib/consult/checkers
+	@for f in $(CHECKER_COPIES); do cp scripts/$$f plugin/lib/consult/checkers/$$f; done
+
+copies:
+	@for f in $(CHECKER_COPIES); do cmp -s scripts/$$f plugin/lib/consult/checkers/$$f || { echo "copies: plugin/lib/consult/checkers/$$f differs from scripts/$$f; run make checkers"; exit 1; }; done
 
 # scripts/doclint stays byte-identical across the repos (GUIDE section 6), held by its sum.
 DOCLINT_SHA = 26eaf2c84aadb822f8d63a0257b063afcc0ba6d9bbcf1d2d856abe4c6388341f

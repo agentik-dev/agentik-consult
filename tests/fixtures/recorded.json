@@ -1,0 +1,174 @@
+{
+ "audit clean": {
+  "argv": [
+   "agentik-decisions",
+   "audit",
+   "--json",
+   "--ledger",
+   "/tmp/example/clean1/DECISIONS.md"
+  ],
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\n  \"ledger\": \"/tmp/example/clean1/DECISIONS.md\",\n  \"in_force\": 0,\n  \"cap\": 25,\n  \"at_cap\": false,\n  \"every_session\": 0,\n  \"every_session_cap\": null,\n  \"every_session_entries\": [],\n  \"tree_session\": 0,\n  \"tree_session_entries\": [],\n  \"block_bytes\": 179,\n  \"candidates\": [],\n  \"leads\": [],\n  \"not_detected\": [\n    \"P7\"\n  ],\n  \"tree\": [\n    \"/tmp/example/clean1\"\n  ],\n  \"not_read\": []\n}\n"
+ },
+ "audit format-2": {
+  "argv": [
+   "agentik-decisions",
+   "audit",
+   "--json",
+   "--ledger",
+   "/tmp/example/clean2/DECISIONS.md"
+  ],
+  "exit": 2,
+  "stderr": "\u2717 audit       refused\n              DECISIONS.md: audit is not built for a format-2 ledger in agentik-decisions 0.42.1\n",
+  "stdout": ""
+ },
+ "audit marks": {
+  "argv": [
+   "agentik-decisions",
+   "audit",
+   "--json",
+   "--ledger",
+   "/tmp/example/marked1/DECISIONS.md"
+  ],
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\n  \"ledger\": \"/tmp/example/marked1/DECISIONS.md\",\n  \"in_force\": 1,\n  \"cap\": 25,\n  \"at_cap\": false,\n  \"every_session\": 0,\n  \"every_session_cap\": null,\n  \"every_session_entries\": [],\n  \"tree_session\": 0,\n  \"tree_session_entries\": [],\n  \"block_bytes\": 288,\n  \"candidates\": [\n    {\n      \"number\": 1,\n      \"title\": \"Widgets\",\n      \"area\": \"The widgets\",\n      \"every_session\": false,\n      \"tree\": false,\n      \"bytes\": 26,\n      \"marks\": [\n        {\n          \"mark\": \"P4\",\n          \"lead\": false,\n          \"evidence\": \"tail 25 B, paragraph 17 B\"\n        },\n        {\n          \"mark\": \"P5\",\n          \"lead\": false,\n          \"evidence\": \"nothing in the tree cites it\"\n        }\n      ]\n    }\n  ],\n  \"leads\": [],\n  \"not_detected\": [\n    \"P7\"\n  ],\n  \"tree\": [\n    \"/tmp/example/marked1\"\n  ],\n  \"not_read\": []\n}\n"
+ },
+ "backlog clean": {
+  "argv": [
+   "agentik-decisions",
+   "backlog",
+   "--check",
+   "--order",
+   "/tmp/example/backlog/HANDOFF.md",
+   "--json"
+  ],
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"schema\": \"agentik.decisions.backlog/1\", \"ok\": true, \"handoff\": \"/tmp/example/backlog/HANDOFF.md\", \"checkout\": \"/tmp/example/backlog\", \"rows\": [{\"n\": 1, \"repo\": null, \"cell\": \"waiting: row 2\", \"reference\": {\"kind\": \"waiting\", \"on\": \"row\", \"n\": 2}, \"checked_in\": null, \"red\": null, \"skipped\": null, \"written\": false}, {\"n\": 2, \"repo\": null, \"cell\": \"open\", \"reference\": {\"kind\": \"open\"}, \"checked_in\": null, \"red\": null, \"skipped\": null, \"written\": false}], \"stale\": 0, \"written\": []}\n"
+ },
+ "backlog red": {
+  "argv": [
+   "agentik-decisions",
+   "backlog",
+   "--check",
+   "--order",
+   "/tmp/example/backlog/HANDOFF.md",
+   "--json"
+  ],
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"schema\": \"agentik.decisions.backlog/1\", \"ok\": true, \"handoff\": \"/tmp/example/backlog/HANDOFF.md\", \"checkout\": \"/tmp/example/backlog\", \"rows\": [{\"n\": 1, \"repo\": null, \"cell\": \"waiting: row 9\", \"reference\": {\"kind\": \"waiting\", \"on\": \"row\", \"n\": 9}, \"checked_in\": null, \"red\": \"resolved\", \"skipped\": null, \"written\": false}, {\"n\": 2, \"repo\": null, \"cell\": \"open\", \"reference\": {\"kind\": \"open\"}, \"checked_in\": null, \"red\": null, \"skipped\": null, \"written\": false}], \"stale\": 1, \"written\": []}\n"
+ },
+ "charter refused": {
+  "argv": [
+   "agentik-session",
+   "charter",
+   "check",
+   "history/sittings/2026-01-01-1.md"
+  ],
+  "exit": 2,
+  "stderr": "history/sittings/2026-01-01-1.md: refused: part 1 (the title line '# Sitting <date>-<n>: <repo>, <component>') is missing\nhistory/sittings/2026-01-01-1.md: refused: part 2 (the table) is missing\nhistory/sittings/2026-01-01-1.md: refused: part 3 (## Done-ness) is missing\nhistory/sittings/2026-01-01-1.md: refused: part 4 (## Handover) is missing\nhistory/sittings/2026-01-01-1.md: refused: part 6 (## Next act) is missing\nhistory/sittings/2026-01-01-1.md: warning: no While waiting section (opened before alpha.24): add it with - none\n",
+  "stdout": ""
+ },
+ "charter unreadable": {
+  "argv": [
+   "agentik-session",
+   "charter",
+   "check",
+   "history/sittings/2026-01-09-9.md"
+  ],
+  "exit": 1,
+  "stderr": "error: history/sittings/2026-01-09-9.md: No such file or directory\n",
+  "stdout": ""
+ },
+ "render-check clean": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--check",
+   "--ledger",
+   "/tmp/example/clean1/DECISIONS.md"
+  ],
+  "exit": 0,
+  "stderr": "",
+  "stdout": "render: CLAUDE.md loads 109 B, comments aside and imports included; the ceiling for a repo's file is 3,072 B\n"
+ },
+ "render-check lint": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--check",
+   "--ledger",
+   "/tmp/example/broken1/DECISIONS.md"
+  ],
+  "exit": 1,
+  "stderr": "",
+  "stdout": "DECISIONS.md:7: entry 1: it does not end in a parenthetical holding a date\nDECISIONS.md:8: entry 1 repeats the number of line 7\nDECISIONS.md:8: entry 1: its tail names a source after the date: `(YYYY-MM-DD; source)`\n"
+ },
+ "render-check stale": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--check",
+   "--ledger",
+   "/tmp/example/stale1/DECISIONS.md"
+  ],
+  "exit": 1,
+  "stderr": "",
+  "stdout": "--- CLAUDE.md\n+++ CLAUDE.md (rendered)\n@@ -1,3 +1,7 @@\n <!-- BEGIN GENERATED: decisions -->\n Generated from `DECISIONS.md` by `agentik decisions render`; edit the ledger and rerun it, never this block.\n+\n+The other entries in force, one line each; `agentik decisions show N` reads one.\n+\n+- 1 Every session: Widgets (The widgets)\n <!-- END GENERATED: decisions -->\nrender: CLAUDE.md loads 233 B, comments aside and imports included; the ceiling for a repo's file is 3,072 B\n"
+ },
+ "render-lint clean": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--lint",
+   "--ceiling",
+   "--ledger",
+   "/tmp/example/clean1/DECISIONS.md"
+  ],
+  "exit": 0,
+  "stderr": "",
+  "stdout": "render: the block for CLAUDE.md is 179 B; it is loaded on every turn\nrender: CLAUDE.md loads 109 B, comments aside and imports included; the ceiling for a repo's file is 3,072 B\n"
+ },
+ "render-lint lint": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--lint",
+   "--ceiling",
+   "--ledger",
+   "/tmp/example/broken1/DECISIONS.md"
+  ],
+  "exit": 1,
+  "stderr": "",
+  "stdout": "DECISIONS.md:7: entry 1: it does not end in a parenthetical holding a date\nDECISIONS.md:8: entry 1 repeats the number of line 7\nDECISIONS.md:8: entry 1: its tail names a source after the date: `(YYYY-MM-DD; source)`\n"
+ },
+ "render-lint over": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--lint",
+   "--ceiling",
+   "--ledger",
+   "/tmp/example/over1/DECISIONS.md"
+  ],
+  "exit": 1,
+  "stderr": "",
+  "stdout": "render: the block for CLAUDE.md is 179 B; it is loaded on every turn\nrender: CLAUDE.md loads 4,029 B, comments aside and imports included; the ceiling for a repo's file is 3,072 B; over by 957 B\n"
+ },
+ "render-lint warning": {
+  "argv": [
+   "agentik-decisions",
+   "render",
+   "--lint",
+   "--ceiling",
+   "--ledger",
+   "/tmp/example/clean1/DECISIONS.md"
+  ],
+  "exit": 0,
+  "stderr": "render: warning: ~/.claude/edit-gates:4: `~/work/CLAUDE.md` lies under ~/work, a layer with a list of its own; the owner's list holds the user-scoped files\n",
+  "stdout": "render: the block for CLAUDE.md is 179 B; it is loaded on every turn\nrender: CLAUDE.md loads 109 B, comments aside and imports included; the ceiling for a repo's file is 3,072 B\n"
+ }
+}
