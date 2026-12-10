@@ -243,8 +243,20 @@ def stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def out_dir(out, env, tops):
-    """The output folder (R6): `out`, else the state home's reviews folder; raises Usage."""
+def holder(path, folders):
+    """The first of `folders` that is `path` or holds it, by its real path; None where none."""
+    real = os.path.realpath(path)
+    seen = check.identity(real)
+    for f in folders:
+        if f and seen and check.identity(f) == seen:
+            return f
+    return check.inside(real, folders)
+
+
+def out_dir(out, env, tops, records=()):
+    """The output folder (R6): `out`, else the state home's reviews folder; raises Usage where it
+    is a repo's top under review, inside one, or inside one's records folder (`records`, a list
+    of (top, records folder))."""
     if out is None:
         state = env.get("XDG_STATE_HOME") or ""
         if not os.path.isabs(state):
@@ -256,9 +268,13 @@ def out_dir(out, env, tops):
     out = os.path.abspath(out)
     if os.path.exists(out) and not os.path.isdir(out):
         raise Usage("usage.review_out_file", {"path": out})
-    held = check.inside(out, tops)
+    held = holder(out, tops)
     if held:
         raise Usage("usage.review_out", {"path": out, "repo": held})
+    for top, folder in records:
+        if holder(out, [folder]):
+            raise Usage("usage.review_out", {"path": out, "repo": "%s (its records folder %s)"
+                                             % (top, folder)})
     return out
 
 
@@ -442,6 +458,13 @@ def dry_run(t, files, as_json, out, exe):
 def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None, tty=False,
                wall=WALL, walls=None):
     env = os.environ if env is None else env
+    repos, rows_of = {}, {}
+
+    def repo(top):
+        if top not in repos:
+            repos[top] = discover.Repo(top, env)
+        return repos[top]
+
     try:
         if not (dry or yes or tty):
             raise Usage("usage.review_person", {})
@@ -450,7 +473,8 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         for top, _, _ in files:
             if top not in tops:
                 tops.append(top)
-        folder = out_dir(out, env, tops)
+        folder = out_dir(out, env, tops, [(top, repo(top).records) for top in tops
+                                          if repo(top).records])
     except Usage as exc:
         mid, values = exc.args
         t.error(mid, **values)
@@ -462,13 +486,6 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         return dry_run(t, files, as_json, folder, shutil.which(HARNESS, path=env.get("PATH")))
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
-    repos, rows_of = {}, {}
-
-    def repo(top):
-        if top not in repos:
-            repos[top] = discover.Repo(top, env)
-        return repos[top]
-
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
            "harness": os.path.abspath(found) if found else None}
     checked = check.context(env, tops)
