@@ -19,6 +19,8 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import subprocess
 import tempfile
 
 from agentik_term import term
@@ -118,6 +120,43 @@ def build_prompt(rubric_text, shown, kind, rows, text):
 
 def harness_argv(exe, cwd, prompt):
     return [exe, "exec", "--json", "--label", LABEL, "--cwd", cwd, "--", prompt]
+
+
+def end_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def run_harness(argv, cwd, env, wall, cap):
+    """check.bounded's run, in its own process group, and that group ended at the harness's exit
+    too, before the after-hash, so a child it left behind in the group writes nothing later
+    (n14). A child that leaves the group is out of reach and is not ended."""
+    child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+    try:
+        out, err = child.communicate(timeout=wall)
+    except subprocess.TimeoutExpired:
+        end_group(child.pid)
+        try:
+            child.communicate(timeout=check.REAP)
+        except subprocess.TimeoutExpired:
+            for pipe in (child.stdout, child.stderr):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            try:
+                child.wait(timeout=check.REAP)
+            except subprocess.TimeoutExpired:
+                pass
+        raise check.Timeout()
+    # the group keeps the leader's id while any member lives, so no other process holds it
+    end_group(child.pid)
+    decode = lambda b: b[:cap].decode("utf-8", errors="replace")  # noqa: E731
+    return child.returncode, decode(out), decode(err)
 
 
 # --- the reply ---------------------------------------------------------------------------------
@@ -589,8 +628,8 @@ def ask(top, rel, kind, prompt_of, base, ctx):
     try:
         argv = harness_argv(exe, cwd, prompt)
         try:
-            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
-                                           cap=REPLY_BYTES + 1)
+            code, out, err = run_harness(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
+                                         REPLY_BYTES + 1)
         except check.Timeout:
             return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
                             % (HARNESS, ctx["wall"])), None

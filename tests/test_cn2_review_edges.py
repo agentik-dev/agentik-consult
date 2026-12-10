@@ -161,3 +161,28 @@ class N13Hash(ReviewBase):
         p, _ = self.review_json("--yes", "--out", self.out, os.path.join(top, "CLAUDE.md"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(review.snapshot(top, self.env), before)
+
+
+LEAVER = """#!%s
+import json, os, subprocess, sys
+spec = json.load(open(os.environ["CONSULT_HARNESS_SPEC"]))
+subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(1.0); "
+                  "open(sys.argv[1], 'a').write('late\\\\n')", spec["late"]],
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                 stderr=subprocess.DEVNULL, close_fds=True)
+sys.stdout.write(spec["stdout"])
+"""
+
+
+class N14Group(ReviewBase):
+    def test_n14_a_child_the_harness_leaves_writing_is_ended_or_seen(self):
+        top = self.repo(files=FOUR)
+        target = os.path.join(top, "widgets.py")
+        self.stub("agentik-harness", LEAVER % sys.executable)
+        self.harness(stdout=answer(fenced(GOOD)), late=target)
+        p, got = self.review_json("--yes", "--out", self.out, os.path.join(top, "CLAUDE.md"))
+        [r] = got["checks"]
+        time.sleep(1.5)
+        with open(target) as fh:
+            late = "late" in fh.read()
+        self.assertFalse(late and r["status"] == "ok", (late, r))
