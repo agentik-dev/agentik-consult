@@ -11,6 +11,7 @@ executed, and nothing is written.
 """
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -18,16 +19,19 @@ import sys
 
 from agentik_term import term
 
-from . import discover, table
+from . import discover, gaps, table
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKERS = os.path.join(HERE, "checkers")
 OUT_BYTES = 1 << 20
 # seconds the pipes of a child killed at its wall are still read
 REAP = 3
-# the kinds no checker reads today, whose files get a note (R5)
-UNCHECKED = ("rule", "agents-md", "design")
+# the kinds no checker reads today, whose files get a note (c1 R5); the kinds a host loads
+# are read by check's own rules (gaps.py, packet c2-gaps R5)
+UNCHECKED = ("design",)
 STATUSES = ("fail", "unknown", "warn", "note", "ok")
+# characters of a row's detail the text form shows; --json keeps it whole (c2-gaps R6, n4)
+DETAIL_CUT = 300
 
 
 class Timeout(Exception):
@@ -161,7 +165,13 @@ def one_run(repo, checker, run, env, walls, under=()):
     return rows, True
 
 
-def check_repo(top, env, walls, under=()):
+def context(env, under=()):
+    """The run's context for check's own rules: each tool's describe runs once, bounded."""
+    return gaps.Context(env, under, run=bounded, inside=inside, child_env=child_env,
+                        timeout=Timeout)
+
+
+def check_repo(top, env, walls, under=(), ctx=None):
     """(rows, the repo's files, how many checkers ran) for the repository at `top`."""
     repo = discover.Repo(top, env)
     rows, ran = [], 0
@@ -182,11 +192,11 @@ def check_repo(top, env, walls, under=()):
             rows += got
             started = started or began
         ran += started
+    rows += gaps.check_repo(repo, ctx or context(env, under))
     for f in repo.files:
-        if f.kind and f.read in ([], ["hygiene"]) and (f.kind in UNCHECKED or f.rel.endswith("CLAUDE.local.md")):
+        if f.kind in UNCHECKED and f.read in ([], ["hygiene"]):
             rows.append({"name": "%s %s" % (f.kind, f.shown), "status": "note",
-                         "detail": "not checked: no checker reads %s yet" % (
-                             "CLAUDE.local.md" if f.rel.endswith("CLAUDE.local.md") else f.kind),
+                         "detail": "not checked: no checker reads %s yet" % f.kind,
                          "remedy": None, "repo": top, "kind": f.kind, "checker": None,
                          "file": f.shown, "line": None, "command": None})
     for f in repo.files:
@@ -201,26 +211,56 @@ def counting(top, files, ran, rows):
         if f.kind:
             kinds[f.kind] = kinds.get(f.kind, 0) + 1
     shown = ", ".join("%d %s" % (kinds[k], k) for k in discover.KINDS if k in kinds)
+    loaded = gaps.totals(files)
+    if loaded:
+        shown = "%s; %s" % (shown, loaded)
     statuses = [r["status"] for r in rows]
     counts = ", ".join("%d %s" % (statuses.count(s), s) for s in STATUSES if s in statuses)
     return {"path": top, "files": len(files), "kinds": shown or "none of a kind",
             "checkers": ran, "rows": counts or "no rows"}
 
 
+def cut(detail):
+    """`detail` as the text form shows it: its first DETAIL_CUT characters and how many more."""
+    if detail is None or len(detail) <= DETAIL_CUT:
+        return detail
+    return "%s \u2026(%d more)" % (detail[:DETAIL_CUT], len(detail) - DETAIL_CUT)
+
+
+def unread_row(folder, child, why):
+    """The row of a child of a folder of checkouts that is not checked (c2-gaps R6, n10, B2):
+    `why` is discover's (the cause, the remedy); the remedy's child is quoted for a shell (fix 2's
+    N7), so it is copied and run as shown."""
+    cause, remedy = why
+    return {"name": "checkout %s" % child, "status": "unknown",
+            "detail": "%s, so it is not checked" % cause.format(child=child),
+            "remedy": remedy.format(child=shlex.quote(child)), "repo": folder, "kind": None,
+            "checker": None, "file": child, "line": None, "command": None}
+
+
 def run_check(t, paths, as_json, env, walls=None):
     walls = walls or {}
+    unread = []
     try:
-        tops = discover.repos_of(paths or ["."], env)
+        tops = discover.repos_of(paths or ["."], env, unread)
     except discover.Refused as exc:
         t.error("usage.check_path", path=exc.args[0])
         return 2
     every, listing, reports = [], [], []
+    ctx = context(env, tops)
     for top in tops:
-        rows, files, ran = check_repo(top, env, walls, tops)
+        rows, files, ran = check_repo(top, env, walls, tops, ctx)
         every += rows
-        listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read}
-                    for f in files]
+        listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
+                     "bytes": f.bytes, "tokens": f.tokens} for f in files]
         reports.append((top, rows, counting(top, files, ran, rows)))
+    held = {}  # one report a folder, however many of its children are not checked (N8)
+    for folder, child, why in unread:
+        every.append(unread_row(folder, child, why))
+        if folder not in held:
+            held[folder] = []
+            reports.append((folder, held[folder], None))
+        held[folder].append(every[-1])
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:
@@ -235,7 +275,8 @@ def run_check(t, paths, as_json, env, walls=None):
         shown = [r for r in rows if r["status"] != "ok"]
         if shown:
             t.line("check.repo", path=top)
-            t.table([(r["status"], [r["name"], r["detail"]],
+            t.table([(r["status"], [r["name"], cut(r["detail"])],
                       ("fix: %s" % r["remedy"]) if r["remedy"] else None) for r in shown])
-        t.line("check.count", **count)
+        if count:
+            t.line("check.count", **count)
     return code

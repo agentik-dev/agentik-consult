@@ -66,9 +66,22 @@ def is_checkout(folder):
     return os.path.isdir(folder) and os.path.exists(os.path.join(folder, ".git"))
 
 
-def repos_of(paths, env):
+def cannot_read(folder):
+    """Whether `folder` is a folder `os.access` cannot read or list (packet c2-gaps R6, B2)."""
+    return os.path.isdir(folder) and not os.access(folder, os.R_OK | os.X_OK)
+
+
+# why a child of a folder of checkouts is not checked (c2-gaps R6, B2): (the cause, the remedy)
+UNREADABLE = ("{child} cannot be read", "check its permissions")
+NOT_A_CHECKOUT = ("{child}: git does not read it as a checkout", "run git -C {child} status")
+
+
+def repos_of(paths, env, unread=None):
     """The tops PATHs name, each once, in the order first named (R1); raises Refused on a PATH
-    that answers none."""
+    that answers none. A child of a folder of checkouts that is not checked goes to `unread`
+    as (the folder, the child, (the cause, the remedy)) where a list is given (c2-gaps R6, n10);
+    a folder with no readable checkout is refused, whatever its other children."""
+    unread = [] if unread is None else unread
     tops = []
     for path in paths:
         try:
@@ -84,11 +97,22 @@ def repos_of(paths, env):
                 names = sorted(os.listdir(here))
             except OSError:
                 raise Refused(path)
-            found = [top_of(os.path.join(here, name), env) for name in names
-                     if is_checkout(os.path.join(here, name))]
-            found = [t for t in found if t]
+            found, locked = [], []
+            for name in names:
+                child = os.path.join(here, name)
+                if is_checkout(child):
+                    top = top_of(child, env)
+                    if top:
+                        found.append(top)
+                    else:
+                        locked.append((child, UNREADABLE if cannot_read(child)
+                                       else NOT_A_CHECKOUT))
+                elif cannot_read(child):
+                    locked.append((child, UNREADABLE))
             if not found:
                 raise Refused(path)
+            unread += [(here, child, why) for child, why in locked
+                       if (here, child, why) not in unread]
         else:
             raise Refused(path)
         tops += [t for t in found if t not in tops]
@@ -139,13 +163,15 @@ def kind_of(rel):
 
 class File(object):
     """One file: `rel` from its base, `base` the top or the records folder, `shown` as the
-    report names it, `kind`, and `read`, the checkers that read it."""
+    report names it, `kind`, `read`, the checkers that read it, and its counts."""
 
     def __init__(self, base, rel, shown, records=False):
         self.base, self.rel, self.shown, self.records = base, rel, shown, records
         self.path = os.path.join(base, rel)
         self.kind = kind_of(rel)
         self.read = []
+        # the counts `check`'s own rules give a file of a loaded kind (gaps.py), else None
+        self.bytes = self.tokens = None
 
 
 class Repo(object):

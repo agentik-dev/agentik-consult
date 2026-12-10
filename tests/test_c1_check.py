@@ -535,14 +535,13 @@ class Report(Base):
             if r["status"] != "ok":
                 self.assertIn(r["name"], text.stdout)
 
-    def test_report_agents_md_gives_its_note_and_exit_0(self):
+    def test_report_agents_md_gives_no_note_and_exit_0(self):
+        # packet c2-gaps R5: check's own rules read an AGENTS.md, so c1's note row is gone
         files = dict(CLEAN)
         files["AGENTS.md"] = "# Agents\n"
         top = self.repo(files=files)
         p, got = self.check_json(top)
-        notes = [r for r in got["checks"] if r["status"] == "note"]
-        self.assertEqual([(r["file"], r["detail"]) for r in notes],
-                         [("AGENTS.md", "not checked: no checker reads agents-md yet")])
+        self.assertEqual([r for r in got["checks"] if r["status"] == "note"], [])
         self.assertEqual(p.returncode, 0)
 
 
