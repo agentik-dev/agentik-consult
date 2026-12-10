@@ -21,6 +21,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 
 from agentik_term import term
@@ -49,6 +50,9 @@ MEASURE_WALL = 60
 MOST = 10
 # the bytes of a reply review reads (N9): a longer one is an unknown row, its first MiB kept
 REPLY_BYTES = 1 << 20
+# the prompt is one command word: room is left beside it, and Linux holds one word to 128 KiB (n15)
+WORD_MARGIN = 4096
+LINUX_WORD = 1 << 17
 # a rubric's name line, in its `## The names` section: `- **name**: meaning`
 NAME_LINE = re.compile(r"^- \*\*([^*]+)\*\*: ")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([A-Za-z]*)[ \t]*$", re.M)
@@ -120,6 +124,22 @@ def build_prompt(rubric_text, shown, kind, rows, text):
 
 def harness_argv(exe, cwd, prompt):
     return [exe, "exec", "--json", "--label", LABEL, "--cwd", cwd, "--", prompt]
+
+
+def word_room(argv, env):
+    """The bytes one more command word can hold beside `argv` and `env` here: the system's
+    ARG_MAX less each word with its end byte and pointer, and a margin; on Linux at most its
+    one-word bound less the end byte (n15)."""
+    try:
+        most = os.sysconf("SC_ARG_MAX")
+    except (AttributeError, ValueError, OSError):
+        most = 1 << 18
+    words = [w.encode("utf-8", "surrogateescape") for w in argv]
+    words += [("%s=%s" % kv).encode("utf-8", "surrogateescape") for kv in env.items()]
+    room = most - sum(len(w) + 1 + 8 for w in words) - 8 - 1 - 8 - WORD_MARGIN
+    if sys.platform.startswith("linux"):
+        room = min(room, LINUX_WORD - 1)
+    return max(room, 0)
 
 
 def end_group(pid):
@@ -623,13 +643,20 @@ def ask(top, rel, kind, prompt_of, base, ctx):
                         "under review %s, so it is not run" % (HARNESS, exe, held),
                         remedy="put an installed %s ahead of the repo's folder on PATH" % HARNESS), None
     prompt = prompt_of()
+    env = check.child_env(ctx["env"])
+    size = len(prompt.encode("utf-8", "surrogateescape"))
+    room = word_room(harness_argv(exe, os.path.join(ctx["out"], ".harness-xxxxxxxx"), ""), env)
+    if size > room:
+        return file_row(top, rel, kind, "unknown", "the prompt is %s B, over the %s B one command "
+                        "word can hold here, and %s exec takes its prompt only as a command word, "
+                        "not on stdin or from a file, so it was not started"
+                        % (gaps.figure(size), gaps.figure(room), HARNESS)), None
     # under the output folder, which out_dir proves outside every repo, never the process's TMPDIR
     cwd = tempfile.mkdtemp(prefix=".harness-", dir=ctx["out"])
     try:
         argv = harness_argv(exe, cwd, prompt)
         try:
-            code, out, err = run_harness(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
-                                         REPLY_BYTES + 1)
+            code, out, err = run_harness(argv, cwd, env, ctx["wall"], REPLY_BYTES + 1)
         except check.Timeout:
             return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
                             % (HARNESS, ctx["wall"])), None

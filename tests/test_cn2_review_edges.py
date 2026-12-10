@@ -186,3 +186,34 @@ class N14Group(ReviewBase):
         with open(target) as fh:
             late = "late" in fh.read()
         self.assertFalse(late and r["status"] == "ok", (late, r))
+
+
+class N15PromptSize(LedgerBase):
+    def test_n15_a_prompt_over_the_word_bound_is_refused_with_a_line(self):
+        top = self.repo(files=dict(FOUR, **{"CLAUDE.md": "# Widgets\n\n" + "Paint. " * 200000}))
+        p, got = self.review_json("--yes", "--out", self.out, os.path.join(top, "CLAUDE.md"))
+        [r] = got["checks"]
+        self.assertEqual(r["status"], "unknown")
+        self.assertRegex(r["detail"], r"the prompt is [\d,]+ B, over the [\d,]+ B one command "
+                         r"word can hold here")
+        self.assertIn("not on stdin or from a file", r["detail"])
+        self.assertEqual(self.calls(), [])
+
+    def test_n15_the_word_bound_counts_the_command_and_the_environment(self):
+        small = review.word_room(["x"], {})
+        self.assertGreater(small, 1000)
+        self.assertLess(review.word_room(["x"], {"A": "b" * 5000}), small - 5000)
+
+    def test_n15_an_audit_cut_at_the_runners_bound_is_said(self):
+        top = self.repo(files=FORMAT2)
+        self.spec(CLEAN_SPEC, audit={"stdout": "x" * check.OUT_BYTES + "y" * 100})
+        p, got = self.review_ledger(top)
+        [r] = got["checks"]
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn("the audit's output was cut at its 1 MiB bound", r["detail"])
+        self.assertEqual(self.calls(), [])
+        out, line, cut = ledger.run_audit(os.path.join(top, LED), top, self.env, [top])
+        self.assertTrue(cut)
+        self.assertEqual(len(out.encode("utf-8")), check.OUT_BYTES)
+        self.spec(CLEAN_SPEC)
+        self.assertFalse(ledger.run_audit(os.path.join(top, LED), top, self.env, [top])[2])

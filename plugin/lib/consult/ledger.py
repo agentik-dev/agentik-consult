@@ -41,6 +41,7 @@ REFUSED = "refused"
 QUESTION = re.compile(r"## \d+\. ")
 HEADING = re.compile(r"^## ", re.M)
 ANSWER = "**Your answer:**"
+CUT = "the audit's output was cut at its 1 MiB bound"
 # a statement id `retires` takes: A.B, which may end ` (unbuilt)` (`new --help`)
 RETIRED = re.compile(r"\d+\.\d+( \(unbuilt\))?\Z")
 # git for the temp copy: no program the configuration names, no hook, no signing
@@ -103,21 +104,25 @@ def audit_argv(exe, path):
 
 
 def run_audit(path, top, env, tops):
-    """(audit's stdout, None) where it answers, else (None, its one line `audit: <sentence>`).
-    Its JSON is passed on as text, never parsed, so a format-2 audit reaches the model as it is."""
+    """(audit's stdout, None, whether it was cut at the runner's bound) where it answers, else
+    (None, its one line `audit: <sentence>`, False). Its JSON is passed on as text, never
+    parsed, so a format-2 audit reaches the model as it is; a cut is said, never silent (n15)."""
     exe, why = tool(env, tops)
     if not exe:
-        return None, "audit: " + why
+        return None, "audit: " + why, False
     try:
         code, out, err = check.bounded(audit_argv(exe, path), top, check.child_env(env),
-                                       table.WALL)
+                                       table.WALL, cap=check.OUT_BYTES + 1)
     except check.Timeout:
-        return None, "audit: no answer inside its wall of %d s" % table.WALL
+        return None, "audit: no answer inside its wall of %d s" % table.WALL, False
     except OSError as exc:
-        return None, "audit: could not start: %s" % (exc.strerror or exc)
+        return None, "audit: could not start: %s" % (exc.strerror or exc), False
     if code == 0 and out.strip():
-        return out, None
-    return None, "audit: " + sentence(code, out, err)
+        data = out.encode("utf-8", "surrogateescape")
+        if len(data) > check.OUT_BYTES:
+            return data[:check.OUT_BYTES].decode("utf-8", errors="ignore"), None, True
+        return out, None, False
+    return None, "audit: " + sentence(code, out, err), False
 
 
 def fenced(text):
@@ -126,7 +131,8 @@ def fenced(text):
     return fence + "\n" + body + fence
 
 
-def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audit_line=None):
+def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audit_line=None,
+                 audit_cut=False):
     """The one prompt of one ledger (R2): the rubric, the path, check's rows for the ledger's
     files (None in a dry run), audit's output as text or its one line, the open questions and
     the ledger whole."""
@@ -137,6 +143,8 @@ def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audi
     else:
         said = [review.row_line(r) for r in rows]
     audit = fenced(audit_out) if audit_out is not None else (audit_line or "audit: not run")
+    if audit_cut:
+        audit = "Its JSON is incomplete: %s.\n\n%s" % (CUT, audit)
     asked = fenced("\n".join(questions)) if questions else "None: no question is open."
     return "\n".join([rubric_text.rstrip("\n"), "", "## The ledger under review", "",
                       "Path: %s" % shown, "Kind: %s" % KIND, "",
@@ -477,13 +485,13 @@ def block(lines):
     return [fenced("\n".join(lines))] if lines else []
 
 
-def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt):
+def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt, cut=False):
     cell = review.cell
     lines = ["# Review of %s" % shown, "", "| item | value |", "|---|---|",
              "| file | %s |" % cell(shown), "| kind | %s |" % KIND,
              "| rubric | %s |" % os.path.basename(rubric_path),
              "| audit | %s |" % (cell(audit_line) if audit_line else "answered; its JSON was in "
-                                  "the prompt"),
+                                  "the prompt" + ("; " + CUT if cut else "")),
              "| proposals | %d, %d refused |" % (len(proposals), sum(
                  r["verdict"] == REFUSED for r in results)),
              "| commands | %s |" % cell(txt)]
@@ -533,10 +541,13 @@ def review_ledger(top, rel, rows, ctx):
     audit = {}
 
     def prompt():
-        audit["out"], audit["line"] = run_audit(path, top, ctx["env"], ctx["tops"])
-        return build_prompt(rubric_text, rel, rows, text, questions, audit["out"], audit["line"])
+        audit["out"], audit["line"], audit["cut"] = run_audit(path, top, ctx["env"], ctx["tops"])
+        return build_prompt(rubric_text, rel, rows, text, questions, audit["out"], audit["line"],
+                            audit["cut"])
     failed, out = review.ask(top, rel, KIND, prompt, base, ctx)
     if failed:
+        if audit.get("cut"):
+            failed["detail"] = "%s; %s" % (failed["detail"], CUT)
         return failed
     raw = base + ".reply.txt"
     try:
@@ -558,10 +569,12 @@ def review_ledger(top, rel, rows, ctx):
                                    if r["verdict"] == "accepted"))
     out_page = base + ".review.md"
     review.write_text(out_page, page(rel, rubric_path, findings, proposals, results,
-                                     audit.get("line"), why, txt))
+                                     audit.get("line"), why, txt, audit.get("cut")))
     detail = "%s, %s, %d refused; %s" % (counted(found, "finding"),
                                          counted(len(proposals), "proposal"), len(refused),
                                          out_page)
+    if audit.get("cut"):
+        detail = "%s; %s" % (detail, CUT)
     more = {"findings": found, "proposals": len(proposals), "refused": len(refused),
             "output": out_page, "commands": txt}
     if why:
@@ -583,7 +596,7 @@ def dry_facts(top, rel, env, tops):
     command = " ".join(shlex.quote(w) for w in audit_argv(exe or table.LEDGER_TOOL, path))
     if not exe:
         return size, command, why, False
-    out, line = run_audit(path, top, env, tops)
+    out, line, _ = run_audit(path, top, env, tops)
     if out is not None:
         return size, command, "its audit answers for this format-2 ledger", True
     return size, command, "its audit gives no answer for this format-2 ledger: %s" \
