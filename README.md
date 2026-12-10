@@ -18,7 +18,7 @@ One of the agentik tools: [github.com/agentik-dev](https://github.com/agentik-de
 Version 0.2.0 checks. It has:
 
 - `agentik consult check [PATH...] [--json]`: the suite's own checkers over each repository, one report (below);
-- `agentik consult review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]`: a model's review of each instruction file and a proposed rewrite, written outside the repository, on a person's command (below);
+- `agentik consult review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]`: a model's review of each instruction file and a proposed rewrite, and of a format-2 decision ledger with its proposals proved by the ledger tool, written outside the repository, on a person's command (below);
 - `agentik consult --help`, `--version` and `version`;
 - `agentik consult describe --json`, the one object the suite's own commands read;
 - `agentik consult doctor [--json]`: the interpreter at the 3.9 floor, the command on PATH, the marketplace and the plugin as `claude plugin` lists them, the two suite tools whose checkers `check` runs, and `agentik-harness exec`, which `review` runs; a row that cannot be read is unknown and exits 3;
@@ -47,13 +47,19 @@ A clean repository prints its counting line alone, and the text form cuts a row'
 
 ## What review does
 
-`review` reads the files of four kinds, `claude-md`, `agents-md`, `skill` and `agent`, found as `check` finds them: a PATH that is a repository or a folder of checkouts gives each of its files of those kinds, and a file PATH gives that file. A file of another kind is refused, and so is a run of more than 10 files.
+`review` reads the files of four kinds, `claude-md`, `agents-md`, `skill` and `agent`, found as `check` finds them: a PATH that is a repository or a folder of checkouts gives each of its files of those kinds, and a file PATH gives that file. A repository's format-2 ledger file is one of its files, of the kind `ledger` (below); a ledger of another format is left out with one line naming the ledger tool's `migrate --plan`. A file of another kind is refused, and so is a run of more than 10 files.
 
 It starts only from a terminal or with `--yes`, never from a hook, a schedule or another tool; the `/consult:review` command passes `--yes` and no model can start it by itself. For each file it builds one prompt: this tool's rubric for the kind (`plugin/lib/consult/rubrics/`), the file's path and kind, `check`'s rows for the file, so the model judges only what a script cannot, and the file's text whole. The prompt runs as `agentik-harness exec --json` in a new empty temp folder, with a wall of 600 s; the harness's own defaults choose the lane, the host and the model. `--dry-run` prints each file's kind, rubric, prompt size and command, and starts nothing.
 
 The model answers one JSON object: its findings, each the item's lines and first words, a name from the rubric, the test it fails, what is wrong and what to do, and the whole file as rewritten, or null. Each file's results go to the output folder, `--out DIR` or `$XDG_STATE_HOME/agentik/consult/reviews/<UTC time>/` (`~/.local/state` where it is unset), which may not be inside a repository under review: `<repo>/<path>.review.md`, a table with a row a finding and the file's bytes and estimated tokens before and after, and `<repo>/<path>.proposed`, the rewrite. For a `CLAUDE.md` in a repository with a ledger, the ledger tool's own `render --lint --draft` line measures the proposal.
 
 Every file of the repository that git lists is hashed before and after each file's run; a difference is a `fail` row naming the changed files, and the run stops. A reply that does not parse, or names a finding outside its rubric, is an `unknown` row, and the raw reply is kept beside the others. The report is one row a file, as `check`'s, and names the output folder once; `--json` prints one `agentik.doctor/1` object. The exit is 0 when every file was reviewed, 1 on a fail, 3 on an unknown, and 2 on a usage error, with nothing run.
+
+## A ledger's review
+
+A format-2 ledger file gets one prompt: the rubric `rubrics/ledger.md`, the ledger's path, `check`'s rows for the ledger's files, the output of the ledger tool's `audit --json` passed as text (or one line, `audit: <its sentence>`, where audit refuses or is missing), the questions of `OPEN-QUESTIONS.md` still open, and the ledger whole. The rubric judges only what the audit leaves to a reader: a statement about process rather than the product, two statements that say one thing, a statement that holds in fewer words, one to retire, and one a reader cannot act on. The reply holds findings and proposals, each a question in four parts with the record it would draft, and never a rewrite: the rendered ledger is never rewritten. A PATH under the records' folder, or `OPEN-QUESTIONS.md` or `PREFERENCES.md`, is refused naming the ledger file's path; a format-1 file PATH is refused with the line naming `migrate --plan`.
+
+Each proposal becomes one command of the ledger tool's `new`, and that tool proves it: review runs every proposal in turn in a temp copy, a new git repository under the output folder holding the ledger's files and the `CLAUDE.md` beside it, and runs `render --lint` once on the copy after the last. Nothing runs in the repository under review. Under the output folder, `<repo>/<ledger>.review.md` holds the findings, then each proposal's verdict, warnings, the draft's path and the command to run at the repository's top; `<repo>/<ledger>.proposals/` holds the drafts and the questions' text; `<repo>/<ledger>.proposals.txt` lists the accepted commands, one a line, for a person to run. A proposal `new` refuses is a `refused` finding with its sentence. The row reads, for example, `3 findings, 2 proposals, 1 refused`; `--dry-run` adds the audit's command and whether the ledger tool is found.
 
 ## Commands
 
