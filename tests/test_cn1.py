@@ -3,9 +3,12 @@ names its row. The fixtures are c0's and c1's: temp homes, stubs on a temp PATH,
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 
 from tests import test_c0_skeleton as c0
 from tests import test_c1_check as c1
@@ -158,6 +161,45 @@ class N12RecordsFolders(c1.Base):
         second, why = ctx.verbs(c1.table.LEDGER_TOOL, discover.Repo(gadgets, self.env))
         self.assertIsNone(second)
         self.assertIn("inside the repo under review %s" % records, why)
+
+
+class N1Wheel(unittest.TestCase):
+    """n1: a wheel built from the tree, offline, imports the command and reports the version."""
+
+    def test_n1_a_wheel_imports_the_command_at_the_real_version(self):
+        uv = shutil.which("uv")
+        if not uv:
+            self.skipTest("no uv to build a wheel with")
+        tmp = tempfile.mkdtemp(prefix="consult-n1-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        # a copy of what the build reads, so the build writes nothing in this tree
+        src = os.path.join(tmp, "src")
+        os.makedirs(src)
+        shutil.copy(os.path.join(c0.ROOT, "pyproject.toml"), src)
+        shutil.copytree(os.path.join(c0.ROOT, "plugin"), os.path.join(src, "plugin"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        out = os.path.join(tmp, "dist")
+        p = subprocess.run([uv, "build", "--wheel", "--offline", "--out-dir", out, src],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, timeout=100,
+                           env=dict(os.environ, UV_NO_PROGRESS="1"))
+        if p.returncode != 0 and "offline" in p.stderr:
+            self.skipTest("the build backend is not in uv's cache: " + p.stderr[-200:])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        wheel = [f for f in os.listdir(out) if f.endswith(".whl")]
+        site = os.path.join(tmp, "site")
+        with zipfile.ZipFile(os.path.join(out, wheel[0])) as z:
+            z.extractall(site)
+            names = z.namelist()
+        for rel in ("agentik_install.py", "agentik_records.py", "agentik_term/messages.md",
+                    "consult/checkers/hygiene", "consult/rubrics/skill.md"):
+            self.assertIn(rel, names)
+        probe = ("import sys; sys.path.insert(0, sys.argv[1]); import consult; "
+                 "from consult.cli import main; print(consult.VERSION)")
+        p = subprocess.run([sys.executable, "-I", "-B", "-c", probe, site],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, c0.VERSION), p.stderr)
 
 
 if __name__ == "__main__":
