@@ -3,10 +3,10 @@ for (packet c3-review R1 to R8; ADR 1.1, 1.5 and 1.6).
 
 Each file of the four kinds review reads gets one prompt: its rubric (a file under `rubrics/`,
 read at run time), the file's path and kind, `check`'s rows for it, and its text whole. The
-prompt runs as `agentik-harness exec --json`, by its absolute path, in a new empty temp folder,
-through check's bounded runner; review passes no lane, host or model, so the harness's own
-defaults choose. Every file of the repo that git lists is hashed before and after each file's
-run, and a change is a fail row that stops the run. What review writes goes to an output folder
+prompt runs as `agentik-harness exec --json`, by its absolute path, in a new empty folder under
+the output folder, through check's bounded runner; review passes no lane, host or model, so the
+harness's own defaults choose. Every file git lists in every repo under review is hashed before
+and after each file's run, and a change is a fail row that stops the run. What review writes goes to an output folder
 outside every repo under review.
 """
 
@@ -399,7 +399,8 @@ def review_file(top, rel, kind, rows, ctx):
                         "under review %s, so it is not run" % (HARNESS, exe, held),
                         remedy="put an installed %s ahead of the repo's folder on PATH" % HARNESS)
     prompt = build_prompt(rubric_text, rel, kind, rows, data.decode("utf-8", errors="replace"))
-    cwd = tempfile.mkdtemp(prefix="consult-review-")
+    # under the output folder, which out_dir proves outside every repo, never the process's TMPDIR
+    cwd = tempfile.mkdtemp(prefix=".harness-", dir=ctx["out"])
     try:
         argv = harness_argv(exe, cwd, prompt)
         try:
