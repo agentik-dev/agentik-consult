@@ -57,14 +57,17 @@ class OutsideFix2(FixBase):
         subprocess.run(["git", "init", "-q", "-b", "main", holder], check=True)
         files = dict(FOUR)
         files[".hygiene-allow"] = "records: out\n"
+        # a records folder takes its repo's folder name, so the file under review is at
+        # `widgets/` in the top, and its output folder is `<out>/<subfolder>/widgets`
+        files["widgets/CLAUDE.md"] = "# Widgets\n\nPaint each widget blue.\n"
         top = self.repo(files=files)
         self.git(top, "add", ".hygiene-allow")
         self.git(top, "commit", "-q", "-m", "declare")
-        records = os.path.join(holder, review.subfolders([top])[top])
+        records = os.path.join(holder, review.subfolders([top])[top], "widgets")
         write(records, {"NOTES.md": "# Notes\n"})
         self.git(top, "config", "--local", "agentik.records", records)
         p = self.run_tool("review", "--yes", "--json", "--out", holder,
-                          os.path.join(top, "CLAUDE.md"))
+                          os.path.join(top, "widgets", "CLAUDE.md"))
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn(records, p.stderr)
         self.assertEqual(self.calls(), [])

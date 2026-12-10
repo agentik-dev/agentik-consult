@@ -41,8 +41,8 @@ class FixBase(ReviewBase):
         super(FixBase, self).setUp()
         self.stub("agentik-harness", HARNESS_STUB % sys.executable)
 
-    def kept(self, top_name="widgets", rel="CLAUDE.md"):
-        path = os.path.join(self.out, top_name, rel + ".reply.txt")
+    def kept(self, top, rel="CLAUDE.md"):
+        path = os.path.join(self.out, review.subfolder(top), rel + ".reply.txt")
         self.assertTrue(os.path.exists(path), path)
         with open(path, "rb") as fh:
             return fh.read()
@@ -59,7 +59,7 @@ class OutsideFix(FixBase):
             p = self.run_tool("review", "--yes", "--out", out, os.path.join(top, "CLAUDE.md"))
             self.assertEqual(p.returncode, 2, (out, p.stderr))
             self.assertIn("inside the repo under review", p.stderr)
-            self.assertFalse(os.path.exists(os.path.join(top, "widgets")), out)
+            self.assertFalse(os.path.exists(os.path.join(top, review.subfolder(top))), out)
         self.assertEqual(self.calls(), [])
 
     def test_outside_an_out_in_a_records_folder_that_is_out_is_exit_2(self):
@@ -79,7 +79,7 @@ class OutsideFix(FixBase):
             self.assertEqual(p.returncode, 2, (out, p.stderr))
             self.assertIn(records, p.stderr)
         self.assertFalse(os.path.exists(os.path.join(records, "reviews")))
-        self.assertFalse(os.path.exists(os.path.join(records, "widgets")))
+        self.assertFalse(os.path.exists(os.path.join(records, review.subfolder(top))))
         self.assertEqual(self.calls(), [])
 
     def test_outside_in_process_the_state_home_is_the_given_environments(self):
@@ -116,7 +116,7 @@ class ReplyFix(FixBase):
             [r] = got["checks"]
             self.assertEqual(r["status"], "unknown", bad)
             self.assertIn(sorted(bad)[0], r["detail"])
-            self.assertEqual(self.kept().decode("utf-8"), raw)
+            self.assertEqual(self.kept(top).decode("utf-8"), raw)
 
     def test_reply_a_finding_of_r5s_shape_passes_with_lines_a_number_and_test_null(self):
         top = self.repo(files=FOUR)
@@ -147,7 +147,7 @@ class ReplyFix(FixBase):
         [r] = got["checks"]
         self.assertEqual(r["status"], "unknown")
         self.assertIn("1 MiB", r["detail"])
-        kept = self.kept()
+        kept = self.kept(top)
         self.assertEqual(len(kept), 1 << 20)
         self.assertEqual(kept, body.encode("utf-8")[:1 << 20])
 
@@ -165,7 +165,8 @@ class ScopeFix(FixBase):
         self.assertEqual(p.returncode, 0, got)
         [r] = got["checks"]
         self.assertEqual((r["repo"], r["file"]), (gadgets, "CLAUDE.md"))
-        self.assertEqual(r["output"], os.path.join(self.out, "gadgets", "CLAUDE.md.review.md"))
+        self.assertEqual(r["output"], os.path.join(self.out, review.subfolder(gadgets),
+                                                     "CLAUDE.md.review.md"))
 
     def test_scope_a_linked_file_outside_every_repo_is_exit_2(self):
         widgets = self.repo(files=FOUR)
@@ -245,9 +246,10 @@ class OutputFix(FixBase):
                                   os.path.join(second, "CLAUDE.md"))
         self.assertEqual(p.returncode, 0, got)
         one, two = [r["output"] for r in got["checks"]]
-        self.assertEqual(one, os.path.join(self.out, "widgets", "CLAUDE.md.review.md"))
-        suffix = hashlib.sha256(second.encode("utf-8")).hexdigest()[:6]
-        self.assertEqual(two, os.path.join(self.out, "widgets-" + suffix, "CLAUDE.md.review.md"))
+        suffix = [hashlib.sha256(t.encode("utf-8")).hexdigest()[:6] for t in (first, second)]
+        page = "CLAUDE.md.review.md"
+        self.assertEqual(one, os.path.join(self.out, "widgets-" + suffix[0], page))
+        self.assertEqual(two, os.path.join(self.out, "widgets-" + suffix[1], page))
         self.assertTrue(os.path.exists(one) and os.path.exists(two))
 
     def _folder(self, name):

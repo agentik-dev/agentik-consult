@@ -16,6 +16,7 @@ import unittest
 
 from tests.test_c1_check import CLEAN, CLEAN_SPEC, ROOT, Base
 from consult import cli, review, table  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
+from consult.review import subfolder as folder_of  # noqa: E402
 from agentik_term import term  # noqa: E402
 
 HARNESS_STUB = """#!%s
@@ -160,7 +161,7 @@ class Prompt(ReviewBase):
         p = self.run_tool("review", "--dry-run", top, CONSULT_TOOL_MARK=mark)
         self.assertEqual(p.returncode, 0, p.stderr)
         lines = p.stdout.splitlines()
-        claude = [ln for ln in lines if ln.startswith("widgets/CLAUDE.md:")]
+        claude = [ln for ln in lines if ln.startswith(folder_of(top) + "/CLAUDE.md:")]
         self.assertEqual(len(claude), 1, p.stdout)
         self.assertRegex(claude[0], r"claude-md, rubric claude-md\.md, prompt [\d,]+ B "
                                     r"\(~[\d,]+ tokens\): \S*agentik-harness exec --json "
@@ -212,8 +213,8 @@ class Reply(ReviewBase):
         self.assertEqual(p.returncode, 0, got)
         [r] = got["checks"]
         self.assertEqual((r["status"], r["findings"]), ("ok", 1))
-        page = os.path.join(self.out, "widgets", "CLAUDE.md.review.md")
-        proposed = os.path.join(self.out, "widgets", "CLAUDE.md.proposed")
+        page = os.path.join(self.out, folder_of(top), "CLAUDE.md.review.md")
+        proposed = os.path.join(self.out, folder_of(top), "CLAUDE.md.proposed")
         self.assertEqual((r["output"], r["proposed"]), (page, proposed))
         with open(proposed, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), GOOD["rewrite"])
@@ -249,7 +250,7 @@ class Reply(ReviewBase):
         self.assertEqual(p.returncode, 0, got)
         self.assertIsNone(got["checks"][0]["proposed"])
         self.assertTrue(os.path.exists(os.path.join(
-            self.out, "widgets", "plugin/skills/paint/SKILL.md.review.md")))
+            self.out, folder_of(top), "plugin/skills/paint/SKILL.md.review.md")))
 
     def test_reply_broken_or_an_unknown_name_is_unknown_with_the_raw_reply_kept(self):
         top = self.repo(files=FOUR)
@@ -262,10 +263,10 @@ class Reply(ReviewBase):
             [r] = got["checks"]
             self.assertEqual(r["status"], "unknown")
             self.assertIn(said, r["detail"])
-            kept = os.path.join(self.out, "widgets", "CLAUDE.md.reply.txt")
+            kept = os.path.join(self.out, folder_of(top), "CLAUDE.md.reply.txt")
             with open(kept, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), raw)
-            self.assertFalse(os.path.exists(os.path.join(self.out, "widgets",
+            self.assertFalse(os.path.exists(os.path.join(self.out, folder_of(top),
                                                          "CLAUDE.md.review.md")))
 
     def test_reply_a_harness_that_exits_1_or_passes_its_wall_is_unknown(self):
@@ -319,7 +320,8 @@ class Outside(ReviewBase):
         p, got = self.review_json("--yes", os.path.join(top, "CLAUDE.md"), XDG_STATE_HOME=state)
         self.assertEqual(p.returncode, 0, got)
         self.assertTrue(got["out"].startswith(state + "/"))
-        self.assertTrue(os.path.exists(os.path.join(got["out"], "widgets", "CLAUDE.md.review.md")))
+        self.assertTrue(os.path.exists(os.path.join(got["out"], folder_of(top),
+                                                    "CLAUDE.md.review.md")))
 
 
 class Readonly(ReviewBase):

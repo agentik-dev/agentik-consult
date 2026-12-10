@@ -308,17 +308,16 @@ def targets(paths, env):
     return found
 
 
+def subfolder(top):
+    """The name of `top`'s subfolder in the output folder: its folder's name and the first 6 hex
+    of the sha256 of its real path, so no repo's name can meet another's (B2 of review 2)."""
+    real = os.path.realpath(top)
+    return "%s-%s" % (os.path.basename(real), hashlib.sha256(real.encode("utf-8")).hexdigest()[:6])
+
+
 def subfolders(tops):
-    """{top: its subfolder's name in the output folder}: the top's folder name, and for a second
-    repo of the same name, that name with a short suffix from its path's hash."""
-    names, taken = {}, set()
-    for top in tops:
-        name = os.path.basename(top)
-        if name in taken:
-            name = "%s-%s" % (name, hashlib.sha256(top.encode("utf-8")).hexdigest()[:6])
-        taken.add(name)
-        names[top] = name
-    return names
+    """{top: its subfolder's name in the output folder}."""
+    return {top: subfolder(top) for top in tops}
 
 
 def stamp():
@@ -552,7 +551,7 @@ def dry_run(t, files, as_json, out, exe):
                 "files": plan, "out": out})
         return 0
     for p in plan:
-        t.line("review.dry", file=os.path.join(os.path.basename(p["repo"]), p["file"]),
+        t.line("review.dry", file=os.path.join(subfolder(p["repo"]), p["file"]),
                kind=p["kind"], rubric=p["rubric"], bytes=gaps.figure(p["bytes"]),
                tokens=gaps.figure(p["tokens"]), command=p["command"])
     t.line("review.out_dry", path=out)
