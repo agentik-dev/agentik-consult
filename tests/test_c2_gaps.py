@@ -353,9 +353,11 @@ class Verbs(Base):
 
     def test_verbs_a_verb_of_the_suite_command_is_no_tool(self):
         top = self.repo(files=with_top("# W\n\n`agentik update all`, `agentik paint brush`\n"))
-        # no suite command on PATH: a word no installed agentik-<word> matches is skipped
+        # no suite command on PATH: each word gives the note the hyphen form gives (n11)
         _, got = self.check_json(top)
-        self.assertEqual(consult(got), [])
+        self.assertEqual(consult(got), [
+            ("note", "agentik-%s is not on PATH, so 1 reference(s) to its verbs are not "
+             "checked: CLAUDE.md:3" % word) for word in ("update", "paint")])
         self.stub("agentik", "#!/bin/sh\nprintf '%%s\\n' '%s'\n" % SUITE)
         _, got = self.check_json(top)
         self.assertEqual(consult(got), [

@@ -17,6 +17,7 @@ This catalogue is the tool's own, not a vendored copy: scripts/sync wrote it onc
 - `usage.version`: agentik-consult: version takes no word; agentik consult --help
 - `check.repo`: {path}
 - `check.count`: {path}: {files} files ({kinds}); {checkers} checkers run; {rows}
+- `check.machine`: this machine, once a run
 - `usage.out`: agentik-consult: review --out wants a folder
 - `usage.review_person`: agentik-consult: review starts only on a person's command: run it from a terminal, or add --yes; nothing was run
 - `usage.review_path`: agentik-consult: review: {path} is in no git repository and holds no checkout; nothing was run

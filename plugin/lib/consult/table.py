@@ -41,6 +41,10 @@ BLOCK_MARK = "<!-- BEGIN GENERATED: %s -->" % LEDGER_FOLDER
 FILE_LINE = re.compile(r"^\S[^:]*:\d+: ")            # `file:line: message`
 ADR_LINE = re.compile(r"^ADR \d+: ")
 RENDER_WARNING = re.compile(r"^render: warning: ")
+# n8: the ledger tool's warning about the user's own edit-gates file describes the machine,
+# not the repo: check's run shows it once, apart from the repos' rows; the rows themselves stay
+# warns, as `review` and `ledger` take them (review 1 B3)
+MACHINE_WARNING = re.compile(r"^render: warning: \S*/\.claude/edit-gates\b")
 RENDER_LINE = re.compile(r"^render: ")
 SIZE_LINE = re.compile(r"^render: \S.* loads [\d,]+ B\b")
 BLOCK_SIZE = re.compile(r"^render: the block for \S.* is [\d,]+ B\b")

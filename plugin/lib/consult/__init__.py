@@ -10,7 +10,8 @@ __all__ = ["VERSION", "__version__"]
 
 def _version():
     """`version` of the manifest: the plugin's own, else the copy beside the code in a tree
-    install-cli froze; never raises, as agentik_install.version() reads it."""
+    install-cli froze, else an installed wheel's metadata; never raises, as
+    agentik_install.version() reads it."""
     lib = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     for path in (os.path.join(os.path.dirname(lib), ".claude-plugin", "plugin.json"),
                  os.path.join(lib, "plugin.json")):
@@ -21,7 +22,14 @@ def _version():
             continue
         if isinstance(found, str) and found:
             return found
-    return "0.0.0-unknown"
+    # n1: an installed wheel holds no manifest; its metadata's version is the one the build
+    # read from the manifest
+    try:
+        from importlib import metadata
+        found = metadata.version("agentik-consult")
+    except Exception:
+        found = None
+    return found if isinstance(found, str) and found else "0.0.0-unknown"
 
 
 VERSION = __version__ = _version()
