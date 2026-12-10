@@ -48,6 +48,8 @@ PLUGIN = os.path.join(".claude-plugin", "plugin.json")
 # next word, a letter first
 COMMAND = re.compile(r"^agentik([- ])([A-Za-z]+(?:-[A-Za-z]+)*)\s+([A-Za-z][A-Za-z0-9-]*)(?=\s|$)")
 SUITE = "agentik"
+# n11: no suite command on PATH, as `verbs_rows` reads it
+ABSENT = object()
 DESCRIBE = "agentik.describe/1"
 # seconds a tool's `describe --json` may take before it gives no verdict
 DESCRIBE_WALL = 10
@@ -112,6 +114,13 @@ class Context(object):
 
     def verbs(self, command, repo):
         """(the verbs `command`'s describe lists, None) or (None, why it gave no verdict)."""
+        # n12: the inside test is each referring repo's own, its top and records folder; the
+        # cache holds only the describe that ran
+        exe = self.which(command)
+        held = exe and self.inside(exe, [repo.top, repo.records] + self.under)
+        if held:
+            return None, "the %s found on PATH, %s, is inside the repo under review %s, so it " \
+                "is not run" % (command, exe, held)
         if command not in self.described:
             self.described[command] = self._describe(command, repo)
         return self.described[command]
@@ -120,10 +129,6 @@ class Context(object):
         exe = self.which(command)
         if not exe:
             return None, "%s is not on PATH" % command
-        held = self.inside(exe, [repo.top, repo.records] + self.under)
-        if held:
-            return None, "the %s found on PATH, %s, is inside the repo under review %s, so it " \
-                "is not run" % (command, exe, held)
         try:
             code, out, _ = self.run([exe, "describe", "--json"], repo.top,
                                     self.child_env(self.env), DESCRIBE_WALL)
@@ -275,12 +280,14 @@ def verbs_rows(repo, ctx, commands):
     for command, refs in commands.items():
         if any(spaced for _, _, _, spaced, _, _ in refs) and not ctx.which(command):
             # `agentik <word>`: a verb of the suite command itself is no tool; where the suite
-            # gives no list of its verbs, a word no installed agentik-<word> matches is skipped
+            # gives no list of its verbs, a word no installed agentik-<word> matches is skipped;
+            # with no suite command on PATH either, the form is the hyphen form's (n11)
             if suite is None:
-                suite, _ = ctx.verbs(SUITE, repo)
+                suite = ABSENT if not ctx.which(SUITE) else ctx.verbs(SUITE, repo)[0]
                 suite = suite if suite is not None else False
             word = refs[0][4]
-            refs = [r for r in refs if not r[3] or (suite is not False and word not in suite)]
+            if suite is not ABSENT:
+                refs = [r for r in refs if not r[3] or (suite is not False and word not in suite)]
             if not refs:
                 continue
         known, why = ctx.verbs(command, repo)

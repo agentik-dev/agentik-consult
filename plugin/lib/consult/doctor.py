@@ -5,7 +5,8 @@ Rows, by the sibling ledger tool's ids and wording where the subject is the same
 - python: the interpreter at the plugin's floor, 3.9; below it a fail.
 - tool: `agentik-consult` on PATH and whether its `--version` names this code's version;
   absent or another version is a warn with the install-cli remedy; a `--version` that times
-  out or cannot start is unknown.
+  out or cannot start is unknown. At this version, the frozen tree its launcher names is
+  compared with this code by content (n2): files that differ are a warn.
 - marketplace: `agentik` among what `claude plugin marketplace list --json` prints.
 - plugin: `consult@agentik` among what `claude plugin list --json` prints, and enabled.
 - one row for each of the two suite tools whose checkers `check` runs (table.TOOLS), by the
@@ -115,10 +116,47 @@ def check_tool(env):
                 "%s --version" % TOOL)
     match = re.search(r"(\d+\.\d+\.\d+\S*)\s*$", said.strip())
     if match and match.group(1) == VERSION:
-        return "ok", "%s %s" % (found, VERSION), None
+        return same_code(found)
     have = "version %s" % match.group(1) if match else "a version it does not name"
     return ("warn", "%s is %s, this code is %s (%s)" % (found, have, VERSION, INSTALL_HINT),
             INSTALL_HINT)
+
+
+def _raise(exc):
+    raise exc
+
+
+def listed(ai, root):
+    """install-cli's files of `root`; a folder that cannot be listed raises its OSError where
+    os.walk alone would drop it, so a tree never read is never said to differ (review 1 B2)."""
+    for _, dirs, _ in os.walk(root, onerror=_raise):
+        dirs[:] = [d for d in dirs if d not in ai.SKIP_DIRS]
+    return ai._walk(root)
+
+
+def same_code(found):
+    """n2: the command on PATH at this version, judged by content: the files of the frozen tree
+    its launcher names, hashed as install-cli names a tree, against this code's. A stale tree at
+    the same version is a warn; a command that names no frozen tree keeps the version's word."""
+    import agentik_install as ai
+    named = ai.read_launcher(os.path.realpath(found)) or {}
+    tree = named.get("tree")
+    if not tree or not os.path.isdir(tree):
+        return "ok", "%s %s; it names no frozen tree, so its code is not compared" % (
+            found, VERSION), None
+    try:
+        theirs = ai._hash(listed(ai, tree))
+        lib, manifest, door = ai._source()
+        files = listed(ai, lib)
+        files[ai.MANIFEST], files[ai.DOOR] = manifest, door
+        ours = ai._hash(files)
+    except OSError as exc:
+        return ("unknown", "%s runs %s, whose files could not be compared with this code's: %s"
+                % (found, tree, exc.strerror or exc), INSTALL_HINT)
+    if theirs == ours:
+        return "ok", "%s %s, the same code as this tree" % (found, VERSION), None
+    return ("warn", "%s runs %s, whose files differ from this code's at the same version %s (%s)"
+            % (found, tree, VERSION, INSTALL_HINT), INSTALL_HINT)
 
 
 def claude_list(env, words):
@@ -167,8 +205,8 @@ def check_plugin(env):
                 PLUGIN_HINT)
     found = [row for row in rows if row.get("id") == PLUGIN]
     if not found:
-        return ("warn", "%s not installed; the agentik marketplace lists it from its first "
-                "release with a checker (%s)" % (PLUGIN, PLUGIN_HINT), PLUGIN_HINT)
+        return ("warn", "%s not installed; the agentik marketplace lists it (%s)"
+                % (PLUGIN, PLUGIN_HINT), PLUGIN_HINT)
     row = found[0]
     version = row.get("version") if isinstance(row.get("version"), str) else "?"
     if row.get("enabled") is False:
