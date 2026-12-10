@@ -355,11 +355,16 @@ def temp_copy(top, out, env):
 
 
 def unified(rel, old, new):
-    """The unified diff, as bytes, of `rel` from `old` to `new` (N4)."""
+    """The unified diff, as bytes, of `rel` from `old` to `new`, as git and patch apply it: lines
+    split at a newline alone, and a last line with none followed by git's marker (N4; B2 of
+    review 2)."""
     def lines(data):
-        return data.decode("utf-8", errors="replace").splitlines(True)
-    return "".join(difflib.unified_diff(lines(old), lines(new), "a/" + rel, "b/" + rel)) \
-        .encode("utf-8")
+        parts = data.decode("utf-8", errors="replace").split("\n")
+        return [part + "\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    out = []
+    for ln in difflib.unified_diff(lines(old), lines(new), "a/" + rel, "b/" + rel):
+        out.append(ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n")
+    return "".join(out).encode("utf-8")
 
 
 def keep(n, before, after, folder):

@@ -14,7 +14,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from tests.test_c1_check import CLEAN, CLEAN_SPEC, RECORDED
@@ -420,6 +422,42 @@ class Proposals(LedgerBase):
         with open(r["output"]) as fh:
             page = fh.read()
         self.assertEqual(page.count("`render --lint` in its copy:"), 2, page)
+
+    def applied(self, rel, original, diff_path):
+        """The text of `rel` after `git apply` of `diff_path` to `original` in a fresh repo."""
+        where = tempfile.mkdtemp(dir=self.tmp)
+        with open(os.path.join(where, rel), "wb") as fh:
+            fh.write(original)
+        for argv in (["init", "-q"], ["apply", "--check", diff_path], ["apply", diff_path]):
+            p = subprocess.run(["git", "-C", where] + argv, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, env=self.env)
+            self.assertEqual(p.returncode, 0, (argv, p.stdout, open(diff_path, "rb").read()))
+        with open(os.path.join(where, rel), "rb") as fh:
+            return fh.read()
+
+    def test_proposals_a_kept_diff_applies_with_and_without_a_final_newline(self):
+        # B2 of review 2: a diff of a file with no final newline carries git's marker
+        asked = b"## 6. One colour log\n\n**Your answer:**\n\n"
+        for end in (b"", b"\n"):
+            questions = b"# Questions for the owner\n\n## 5. Softer\n\n**Your answer:** keep it" + end
+            top = self.repo(name="widgets%d" % len(end),
+                            files=dict(FORMAT2, **{"OPEN-QUESTIONS.md": questions.decode()}))
+            p, got = self.review_ledger(top)
+            self.assertEqual(p.returncode, 0, got)
+            diff = self.where(top, LED + ".proposals/1/OPEN-QUESTIONS.md.diff")
+            self.assertEqual(self.applied("OPEN-QUESTIONS.md", questions, diff),
+                             questions + b"\n" + asked)
+
+    def test_proposals_unified_applies_where_either_side_lacks_a_final_newline(self):
+        # B2 of review 2, the function alone: each pair applies with git and gives the new side
+        pairs = [(b"# Q\nlast", b"# Q\nlast\n## 6. x\n"), (b"# Q\nlast\n", b"# Q\nlast\n## 6. x"),
+                 (b"# Q\nlast", b"# Q\nother"), (b"# Q\nlast\n", b"# Q\nlast\n## 6. x\n"),
+                 (b"# Q\nform\x0cfeed\n", b"# Q\nform\x0cfeed\nx\n")]
+        for k, (old, new) in enumerate(pairs):
+            path = os.path.join(self.tmp, "kept-%d.diff" % k)
+            with open(path, "wb") as fh:
+                fh.write(ledger.unified("Q.md", old, new))
+            self.assertEqual(self.applied("Q.md", old, path), new, k)
 
     def test_proposals_a_line_break_in_a_field_is_refused_and_the_others_run(self):
         # N1 of review 1: each text field `new` takes, an option's label or effect, a statement
