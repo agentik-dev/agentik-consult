@@ -601,12 +601,15 @@ class LedgerLinks(LedgerBase):
         drafts = os.path.join(top, "drafts")
         os.makedirs(drafts)
         self.spec(CLEAN_SPEC, **{"new-make-link": [os.path.join(top, DIR, "proposed"), drafts]})
-        r = self.unknown_naming(top, DIR + "/proposed")
+        # n13: the link is a write to an ignored path during the run, so the after-hash makes
+        # the row a fail naming it; the second copy still refused it, so its `new` never ran
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 1, got)
+        [r] = got["checks"]
+        self.assertEqual((r["status"], r["changed"]), ("fail", [DIR + "/proposed"]), r)
         self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
                           for c in self.tool_calls("new")], ["One colour log"])
         self.assertEqual(os.listdir(drafts), [])
-        self.assertEqual(r["proposals"], 2, r["detail"])
-        self.assertIn("1 proposal was proved before it", r["detail"])
 
     def test_proposals_a_link_new_made_after_an_accepted_one_counts_the_proved(self):
         # N2 of review 2: the second guard fires at proposal 2, after proposal 1 was accepted
