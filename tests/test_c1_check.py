@@ -426,6 +426,41 @@ class Unknown(Base):
         session = rows_of(got, "charter-check")
         self.assertEqual(session[0]["command"][0], os.path.join(self.stubs, table.SESSION))
 
+    def repo_with_its_own_tool(self, marker, name="widgets"):
+        """A repo whose `bin/` holds a ledger tool that writes `marker` when it runs."""
+        rel = "bin/" + table.LEDGER_TOOL
+        files = dict(CLEAN)
+        files[rel] = "#!/bin/sh\ntouch %s\nexit 0\n" % marker
+        files[".hygiene-allow"] += "%s: sibling  # the tool's name\n" % rel
+        top = self.repo(name=name, files=files)
+        os.chmod(os.path.join(top, rel), 0o755)
+        return top
+
+    def test_unknown_a_path_entry_in_another_letter_case_is_inside_the_repo(self):
+        probe = os.path.join(self.tmp, "case-probe")
+        write(self.tmp, {"case-probe": ""})
+        other = os.path.join(self.tmp, "CASE-PROBE")
+        if not (os.path.exists(other) and os.path.samefile(probe, other)):
+            self.skipTest("the temp folder's volume tells letter case apart")
+        marker = os.path.join(self.tmp, "repo-tool-ran")
+        top = self.repo_with_its_own_tool(marker)
+        cases = [(os.path.join(self.tmp, "WIDGETS", "bin"), named)
+                 for named in (top, os.path.join(self.tmp, "WIDGETS"))]
+        # another mount path of the same volume, where the system has one (a firmlink)
+        mount = "/System/Volumes/Data" + top
+        if os.path.isdir(mount) and os.path.samefile(mount, top):
+            cases.append((os.path.join(mount, "bin"), top))
+        for entry, named in cases:
+            p = self.run_tool("check", "--json", named, PATH=entry + ":" + self.env["PATH"])
+            got = json.loads(p.stdout)
+            rows = [r for r in got["checks"] if r["status"] == "unknown"]
+            self.assertEqual([r["checker"] for r in rows],
+                             ["render-lint", "render-check", "audit", "backlog-check"], named)
+            self.assertTrue(all("inside the repo under review" in r["detail"] for r in rows),
+                            rows)
+            self.assertFalse(os.path.exists(marker), named)
+            self.assertEqual(p.returncode, 3, named)
+
     def test_unknown_a_child_that_leaves_its_group_holds_check_a_bounded_time(self):
         pid_file = os.path.join(self.tmp, "escaped.pid")
 
