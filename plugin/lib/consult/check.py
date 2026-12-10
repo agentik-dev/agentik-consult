@@ -11,6 +11,7 @@ executed, and nothing is written.
 """
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -228,11 +229,12 @@ def cut(detail):
 
 def unread_row(folder, child, why):
     """The row of a child of a folder of checkouts that is not checked (c2-gaps R6, n10, B2):
-    `why` is discover's (the cause, the remedy)."""
+    `why` is discover's (the cause, the remedy); the remedy's child is quoted for a shell (fix 2's
+    N7), so it is copied and run as shown."""
     cause, remedy = why
     return {"name": "checkout %s" % child, "status": "unknown",
             "detail": "%s, so it is not checked" % cause.format(child=child),
-            "remedy": remedy.format(child=child), "repo": folder, "kind": None,
+            "remedy": remedy.format(child=shlex.quote(child)), "repo": folder, "kind": None,
             "checker": None, "file": child, "line": None, "command": None}
 
 

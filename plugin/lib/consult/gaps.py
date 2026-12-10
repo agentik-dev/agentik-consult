@@ -26,10 +26,11 @@ AGENTS_CEILING = 3000
 # An estimate, never a count: about four bytes a token for English text; no tokenizer is run.
 BYTES_PER_TOKEN = 4
 
-# R3's shapes. A fence line is one whose text, after any leading `>` markers and spaces, opens
-# with three or more backticks or tildes (B5): it opens a block whose spans are skipped, closed by
-# the same marker. A span is one backtick each side, on one line.
-FENCE = re.compile(r"^[ >]*(`{3,}|~{3,})")
+# R3's shapes. A fence line is one whose text, after any leading `>` markers, spaces and list
+# markers (`-`, `*`, `+`, or digits then `.` or `)`, each followed by a space), opens with three
+# or more backticks or tildes (B5, fix 2's B1): it opens a block whose spans are skipped, closed
+# by the same marker. A span is one backtick each side, on one line.
+FENCE = re.compile(r"^(?:[ >]|[-*+] |\d+[.)] )*(`{3,}|~{3,})")
 SPAN = re.compile(r"(?<!`)`([^`]+)`(?!`)")
 SUFFIXES = (".md", ".py", ".json", ".yaml", ".yml", ".toml", ".sh", ".txt")
 NOT_PATH = re.compile(r"[\s<>*?${|]")
@@ -179,9 +180,9 @@ def unquote(token):
     return token
 
 
-def path_of(token, kind=None):
+def path_of(token, kind=None, bases=()):
     """`token` as a path to look for, or None where it has no path's shape (R3 item 1, N3) in a
-    file of `kind`."""
+    file of `kind`; `bases` are R3's, where a one-`/` span's first segment is looked for."""
     if NOT_PATH.search(token) or "://" in token or token.startswith("-"):
         return None
     # `@path` is an instruction file's import of `path`
@@ -189,13 +190,21 @@ def path_of(token, kind=None):
     suffixed = bare.endswith(SUFFIXES)
     if "/" not in bare:
         return bare if suffixed and kind in BARE else None
-    # in a skill, an agent or a command, a path under `.claude/` is the user's project's
-    if kind not in BARE and bare.split("/")[0] == ".claude":
+    # in a skill, an agent or a command, a path under `.claude/` is the user's project's, a
+    # leading `./` dropped first (fix 2's N3)
+    inner = bare
+    while inner.startswith("./"):
+        inner = inner[2:]
+    if kind not in BARE and inner.split("/")[0] == ".claude":
         return None
     # one `/`, no suffix, no trailing `/`: a branch, a media type, an owner's repo, `and/or`,
-    # a slash command (`/help`, `/plugin:skill`)
+    # a slash command (`/help`, `/plugin:skill`), unless its first segment is a folder under
+    # one of the bases (fix 2's N2: `scripts/gone` beside a `scripts/` folder)
     if bare.count("/") == 1 and not suffixed and not bare.endswith("/"):
-        return None
+        first = bare.split("/")[0]
+        if first in ("", ".", "..") or first.startswith("~") or \
+                not any(os.path.isdir(os.path.join(base, first)) for base in bases):
+            return None
     # a first segment with a dot and no suffix of its own is a host (`example.com/a.md`)
     first = bare.split("/")[0]
     if first not in (".", "..") and "." in first.lstrip(".") and not first.endswith(SUFFIXES):
@@ -247,7 +256,7 @@ def stale(repo, f, data, ctx, commands):
             commands.setdefault(SUITE + "-" + word, []).append(
                 (f, n, m.group(0), form == " ", word, verb))
             continue
-        path = path_of(token, f.kind)
+        path = path_of(token, f.kind, bases)
         if path and resolves(path, bases, ctx.home()) is False:
             rows.append(warn(repo, f, n, token))
     return rows

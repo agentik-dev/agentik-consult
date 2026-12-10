@@ -275,6 +275,46 @@ class References(Base):
                for f in ("plugin/agents/painter.md", "plugin/commands/paint.md",
                          "plugin/skills/paint/SKILL.md")])
 
+    def test_references_a_fence_on_a_list_marker_line_is_skipped(self):
+        # fix 2, B1: a fence opened on a list item's marker line, bullet or ordered, is a fence,
+        # and its own closing line closes it
+        text = "# W\n\n- ```\n  cat `docs/inside.md`\n  ```\n\nSee `docs/gone.md`.\n"
+        top = self.repo(files=with_top(text))
+        p, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:7: reference `docs/gone.md` does not resolve")])
+        self.assertEqual(p.returncode, 0, got["checks"])
+        for marker in ("- ", "* ", "+ ", "1. ", "12) ", "> - "):
+            text = ("# W\n\n%s```sh\n   cat `docs/inside.md`\n   ```\n\n`docs/after.md`\n"
+                    % marker)
+            self.assertEqual(list(gaps.spans(text)), [(7, "docs/after.md")], marker)
+
+    def test_references_a_one_slash_span_under_an_existing_folder_is_a_path(self):
+        # fix 2, N2: `scripts/gone` with a `scripts/` folder is a path and warns; `origin/main`
+        # with no `origin/` folder, `./gone` and `/help` are not
+        files = with_top("# W\n\n`scripts/gone`, `scripts/hygiene`, `origin/main`, `./gone`, "
+                         "`/help`\n")
+        files["scripts/hygiene"] = "#!/bin/sh\n"
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `scripts/gone` does not resolve")])
+        self.assertIsNone(gaps.path_of("scripts/gone", "claude-md"))
+        self.assertEqual(gaps.path_of("scripts/gone", "claude-md", [top]), "scripts/gone")
+        self.assertIsNone(gaps.path_of("origin/main", "claude-md", [top]))
+
+    def test_references_a_dot_slash_claude_path_in_a_skill_is_no_path(self):
+        # fix 2, N3: a leading `./` is dropped before the `.claude` first-segment test
+        body = "`./.claude/gone.md`, `././.claude/gone.md`\n"
+        head = "---\nname: paint\ndescription: Paint.\n---\n\n"
+        files = with_top("# W\n\n" + body)
+        files["plugin/skills/paint/SKILL.md"] = head + body
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `%s` does not resolve" % t)
+            for t in ("./.claude/gone.md", "././.claude/gone.md")])
+
 
 class Verbs(Base):
     def setUp(self):
@@ -423,6 +463,17 @@ class Riders(Base):
         self.assertEqual(unknown, [(old, "%s: git does not read it as a checkout, so it is not "
                                     "checked" % old, "run git -C %s status" % old)])
         self.assertEqual(p.returncode, 3)
+
+    def test_riders_the_remedy_quotes_the_child_for_a_shell(self):
+        # fix 2, N7: a child whose path holds a space is copied and run as shown
+        shelf = os.path.join(self.tmp, "my shelf")
+        os.makedirs(shelf)
+        self.repo("alpha", where=shelf)
+        old = os.path.join(shelf, "old one")
+        write(old, {".git": "gitdir: /nonexistent/worktrees/old\n", "a.md": "x\n"})
+        _, got = self.check_json(shelf)
+        remedies = [r["remedy"] for r in got["checks"] if r["status"] == "unknown"]
+        self.assertEqual(remedies, ["run git -C '%s' status" % old])
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode 000 folder")
     def test_riders_two_locked_children_print_the_folder_once(self):
