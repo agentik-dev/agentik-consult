@@ -167,8 +167,8 @@ def check_plugin(env):
                 PLUGIN_HINT)
     found = [row for row in rows if row.get("id") == PLUGIN]
     if not found:
-        return ("warn", "%s not installed; the agentik marketplace lists it from its first "
-                "release with a checker (%s)" % (PLUGIN, PLUGIN_HINT), PLUGIN_HINT)
+        return ("warn", "%s not installed; the agentik marketplace lists it (%s)"
+                % (PLUGIN, PLUGIN_HINT), PLUGIN_HINT)
     row = found[0]
     version = row.get("version") if isinstance(row.get("version"), str) else "?"
     if row.get("enabled") is False:
