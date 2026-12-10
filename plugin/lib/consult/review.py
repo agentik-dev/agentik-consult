@@ -318,6 +318,18 @@ def ledger_target(top, rel, path):
     return LEDGER
 
 
+def ledger_folder(here, path, env):
+    """Raises Usage where the folder `here` is a ledger's records folder or one under it: it is
+    part of the ledger as a file under it is, so its PATH names the ledger's file (n19)."""
+    top = discover.top_of(here, env)
+    if not top or not os.path.isfile(os.path.join(top, table.LEDGER)):
+        return
+    rel = os.path.relpath(here, os.path.realpath(top)).replace(os.sep, "/")
+    if rel == table.LEDGER_FOLDER or rel.startswith(table.LEDGER_FOLDER + "/"):
+        raise Usage("usage.review_ledger_part", {"path": path,
+                                                  "ledger": os.path.join(top, table.LEDGER)})
+
+
 def targets(paths, env, left=None):
     """[(top, rel, kind)] the PATHs name, each once; raises Usage. Each PATH is taken by its real
     path, so a file's repo is the one its real path is in, and `rel` is from that repo's top. A
@@ -340,6 +352,7 @@ def targets(paths, env, left=None):
                 raise Usage("usage.review_kind", {"path": path, "kind": kind or "none"})
             items = [(top, rel, kind)]
         else:
+            ledger_folder(here, path, env)
             try:
                 tops = discover.repos_of([here], env)
             except discover.Refused:

@@ -22,3 +22,16 @@ class N16Rubric(unittest.TestCase):
         _, text = review.rubric(review.LEDGER)
         self.assertIn("one RFC 2119 keyword", text)
         self.assertIn("MUST NOT", text)
+
+
+class N19Folder(LedgerBase):
+    def test_n19_the_records_folder_is_exit_2_naming_the_ledger(self):
+        top = self.repo(files=dict(FORMAT2, **{DIR + "/proposed/0009-x.md": "x\n"}))
+        for path in (os.path.join(top, DIR), os.path.join(top, DIR) + os.sep,
+                     os.path.join(top, DIR, "proposed")):
+            p = self.run_tool("review", "--yes", "--out", self.out, path)
+            self.assertEqual(p.returncode, 2, (path, p.stderr))
+            self.assertIn("name " + os.path.join(top, LED), p.stderr)
+            self.assertEqual(p.stdout, "")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.tool_calls(), [])
