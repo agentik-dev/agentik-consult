@@ -487,6 +487,22 @@ class Proposals(LedgerBase):
         self.assertEqual(page.count("holds a line break"), 12, page)  # the table and the section
         self.assertIn("## Proposal 1: One colour log rm -rf ~\n", page)
 
+    def test_proposals_a_line_break_in_the_area_is_refused(self):
+        # N1 of review 2: `area` is a word of `new` as the other fields are
+        top = self.repo(files=FORMAT2)
+        broken = dict(MERGE, area="Painting\nrm -rf ~")
+        self.harness(stdout=answer(fenced(dict(GOOD, proposals=[broken, DRYING]))))
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [r] = got["checks"]
+        self.assertEqual((r["proposals"], r["refused"]), (2, 1), r["detail"])
+        self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
+                          for c in self.tool_calls("new")], ["Drying time"])
+        with open(self.where(top, LED + ".proposals.txt")) as fh:
+            self.assertEqual(len(fh.read().splitlines()), 1)
+        with open(r["output"]) as fh:
+            self.assertIn("the proposal's area holds a line break", fh.read())
+
     def test_proposals_new_runs_in_a_committed_git_copy_of_every_ledger_file(self):
         # N5 of review 1, m6 (no git in the copy) and m7 (a file left out of the copy)
         top = self.repo(files=dict(FORMAT2, **{"PREFERENCES.md": "# Preferences\n"}))

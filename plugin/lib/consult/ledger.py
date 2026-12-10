@@ -204,7 +204,7 @@ def broken(value):
 def line_break(p):
     """This tool's sentence where a field of proposal `p` that becomes a word of `new` holds a
     line break, else None: a command of the proposals is one line (N1, part of R4's shape)."""
-    fields = [(key, p[key]) for key in TEXT_FIELDS]
+    fields = [(key, p[key]) for key in TEXT_FIELDS + ("area",)]
     for k, o in enumerate(p["options"], 1):
         fields += [("option %d's label" % k, o["label"]), ("option %d's effect" % k, o["effect"])]
     fields += [("statement %d" % k, s) for k, s in enumerate(p["statements"], 1)]
