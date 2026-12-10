@@ -308,6 +308,19 @@ def targets(paths, env):
     return found
 
 
+def subfolders(tops):
+    """{top: its subfolder's name in the output folder}: the top's folder name, and for a second
+    repo of the same name, that name with a short suffix from its path's hash."""
+    names, taken = {}, set()
+    for top in tops:
+        name = os.path.basename(top)
+        if name in taken:
+            name = "%s-%s" % (name, hashlib.sha256(top.encode("utf-8")).hexdigest()[:6])
+        taken.add(name)
+        names[top] = name
+    return names
+
+
 def stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -438,7 +451,7 @@ def review_file(top, rel, kind, rows, ctx):
     except OSError as exc:
         return file_row(top, rel, kind, "unknown", "%s cannot be read: %s"
                         % (rel, exc.strerror or exc))
-    base = os.path.join(ctx["out"], os.path.basename(top), rel)
+    base = os.path.join(ctx["out"], ctx["names"][top], rel)
     exe = ctx["harness"]
     if not exe:
         return file_row(top, rel, kind, "unknown", "%s not on PATH, so %s was not reviewed"
@@ -565,6 +578,7 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
+           "names": subfolders(tops),
            "harness": os.path.abspath(found) if found else None}
     checked = check.context(env, tops)
     every = []
