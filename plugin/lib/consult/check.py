@@ -172,9 +172,10 @@ def context(env, under=()):
                         timeout=Timeout)
 
 
-def check_repo(top, env, walls, under=(), ctx=None):
-    """(rows, the repo's files, how many checkers ran) for the repository at `top`."""
-    repo = discover.Repo(top, env)
+def check_repo(top, env, walls, under=(), ctx=None, repo=None):
+    """(rows, the repo's files, how many checkers ran) for the repository at `top`; `repo`, its
+    discover.Repo where the caller has read it."""
+    repo = repo or discover.Repo(top, env)
     rows, ran = [], 0
     if repo.unread:
         rows.append({"name": "files", "status": "unknown", "detail": repo.unread, "remedy": None,
@@ -260,10 +261,14 @@ def run_check(t, paths, as_json, env, walls=None):
         t.error("usage.check_path", path=exc.args[0])
         return 2
     every, listing, reports = [], [], []
-    ctx = context(env, tops)
+    # n12: every repo's top and records folder is under review, for the runner's inside test
+    # and the describe cache alike, so each repo is read before any checker runs
+    repos = [discover.Repo(top, env) for top in tops]
+    under = list(tops) + [r.records for r in repos if r.records and r.records not in tops]
+    ctx = context(env, under)
     machine = []
-    for top in tops:
-        rows, files, ran = check_repo(top, env, walls, tops, ctx)
+    for top, repo in zip(tops, repos):
+        rows, files, ran = check_repo(top, env, walls, under, ctx, repo)
         machine += [r for r in rows if r["status"] == "machine"]
         rows = [r for r in rows if r["status"] != "machine"]
         every += rows

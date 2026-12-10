@@ -10,6 +10,7 @@ import unittest
 from tests import test_c0_skeleton as c0
 from tests import test_c1_check as c1
 from tests import test_c2_gaps as c2
+from consult import discover  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
 
 
 class N3Plugin(c0.Home):
@@ -114,6 +115,49 @@ class N11Spaced(c1.Base):
         self.assertEqual(got["spaced"], got["hyphen"])
         self.assertEqual(got["spaced"], [("note", "agentik-frob is not on PATH, so 1 reference(s) "
                                           "to its verbs are not checked: CLAUDE.md:3")])
+
+
+class N12RecordsFolders(c1.Base):
+    """n12: in a folder of checkouts, a tool in a second repo's records folder is never run."""
+
+    def two_repos(self, tool_text):
+        """widgets, then gadgets, whose records are out in a holder whose bin/ holds the
+        ledger tool, first on PATH."""
+        widgets = self.repo(name="widgets")
+        files = dict(c1.CLEAN)
+        del files["HANDOFF.md"]
+        files[".hygiene-allow"] = "records: out\n"
+        gadgets = self.repo(name="gadgets", files=files)
+        self.git(gadgets, "add", ".hygiene-allow")
+        self.git(gadgets, "commit", "-q", "-m", "declare")
+        holder = os.path.join(self.tmp, "holder")
+        os.makedirs(holder)
+        subprocess.run(["git", "init", "-q", "-b", "main", holder], check=True)
+        records = os.path.join(holder, "gadgets")
+        c1.write(records, {"HANDOFF.md": c1.HANDOFF, "bin/" + c1.table.LEDGER_TOOL: tool_text})
+        os.chmod(os.path.join(records, "bin", c1.table.LEDGER_TOOL), 0o755)
+        self.git(gadgets, "config", "--local", "agentik.records", records)
+        self.env["PATH"] = os.path.join(records, "bin") + ":" + self.env["PATH"]
+        return widgets, gadgets, records
+
+    def test_n12_the_runner_takes_every_repos_records_folder(self):
+        marker = os.path.join(self.tmp, "records-tool-ran")
+        widgets, gadgets, records = self.two_repos("#!/bin/sh\ntouch %s\nexit 0\n" % marker)
+        _, got = self.in_process([widgets, gadgets], {})
+        self.assertFalse(os.path.exists(marker))
+        lint = [r for r in c1.rows_of(got, "render-lint") if r["repo"] == widgets]
+        self.assertEqual([r["status"] for r in lint], ["unknown"], lint)
+        self.assertIn("inside the repo under review %s" % records, lint[0]["detail"])
+
+    def test_n12_the_describe_cache_takes_each_referring_repos_folders(self):
+        self.spec(c1.CLEAN_SPEC, describe=c1.RECORDED["describe"])
+        widgets, gadgets, records = self.two_repos(c1.STUB % sys.executable)
+        ctx = c1.check.context(self.env, [widgets, gadgets])
+        first, _ = ctx.verbs(c1.table.LEDGER_TOOL, discover.Repo(widgets, self.env))
+        self.assertTrue(first)
+        second, why = ctx.verbs(c1.table.LEDGER_TOOL, discover.Repo(gadgets, self.env))
+        self.assertIsNone(second)
+        self.assertIn("inside the repo under review %s" % records, why)
 
 
 if __name__ == "__main__":

@@ -114,6 +114,13 @@ class Context(object):
 
     def verbs(self, command, repo):
         """(the verbs `command`'s describe lists, None) or (None, why it gave no verdict)."""
+        # n12: the inside test is each referring repo's own, its top and records folder; the
+        # cache holds only the describe that ran
+        exe = self.which(command)
+        held = exe and self.inside(exe, [repo.top, repo.records] + self.under)
+        if held:
+            return None, "the %s found on PATH, %s, is inside the repo under review %s, so it " \
+                "is not run" % (command, exe, held)
         if command not in self.described:
             self.described[command] = self._describe(command, repo)
         return self.described[command]
@@ -122,10 +129,6 @@ class Context(object):
         exe = self.which(command)
         if not exe:
             return None, "%s is not on PATH" % command
-        held = self.inside(exe, [repo.top, repo.records] + self.under)
-        if held:
-            return None, "the %s found on PATH, %s, is inside the repo under review %s, so it " \
-                "is not run" % (command, exe, held)
         try:
             code, out, _ = self.run([exe, "describe", "--json"], repo.top,
                                     self.child_env(self.env), DESCRIBE_WALL)
