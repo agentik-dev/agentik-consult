@@ -1,9 +1,10 @@
 ---
 adr: 1
 title: A read-only reviewer
-status: proposed
+status: accepted
 area: Surface
 date: 2026-12-09
+source: the owner's answer of 2026-12-09 in the session's batch: accept as worded; statement 1.2 was split for the one-keyword rule with its meaning kept
 ---
 # ADR 1: A read-only reviewer
 
