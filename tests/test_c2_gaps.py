@@ -10,6 +10,7 @@ the installed tool. No test runs an installed tool or reads the real home folder
 import json
 import os
 import sys
+import unittest
 
 from tests.test_c1_check import CLEAN, RECORDED, STUB, Base, Readonly, rows_of, write
 from consult import gaps, table  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
@@ -250,3 +251,38 @@ class ReadonlyGaps(Base):
         self.assertEqual(self.snapshot(notes_folder), home)
         self.assertEqual(os.stat(outside).st_mode & 0o777, 0)
         self.assertEqual(p.returncode, 0)
+
+
+class Riders(Base):
+    def test_riders_a_long_detail_is_cut_in_the_text_form_and_whole_in_json(self):
+        line = table.LEDGER + ":7: "
+        line += "x" * (5000 - len(line))
+        with open(self.spec_path) as fh:
+            self.spec(json.load(fh), **{"render-lint": {"exit": 1, "stdout": line + "\n"}})
+        top = self.repo()
+        p, got = self.check_json(top)
+        self.assertEqual([r["detail"] for r in rows_of(got, "render-lint")], [line])
+        text = self.run_tool("check", top)
+        self.assertEqual((p.returncode, text.returncode), (1, 1))
+        self.assertIn(line[:300] + " ", text.stdout)
+        self.assertIn("(4700 more)", text.stdout)
+        self.assertNotIn(line[:301], text.stdout)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode 000 folder")
+    def test_riders_a_child_at_mode_000_is_one_unknown_row_and_exit_3(self):
+        shelf = os.path.join(self.tmp, "shelf")
+        os.makedirs(shelf)
+        alpha = self.repo("alpha", where=shelf)
+        locked = os.path.join(shelf, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        p, got = self.check_json(shelf)
+        unknown = [r for r in got["checks"] if r["status"] == "unknown"]
+        self.assertEqual([(r["file"], r["remedy"]) for r in unknown],
+                         [(locked, "check its permissions")])
+        self.assertIn(alpha, [r["repo"] for r in got["checks"]])
+        self.assertEqual(p.returncode, 3)
+        text = self.run_tool("check", shelf)
+        self.assertEqual(text.returncode, 3)
+        self.assertIn("fix: check its permissions", text.stdout)

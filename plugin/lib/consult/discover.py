@@ -66,9 +66,24 @@ def is_checkout(folder):
     return os.path.isdir(folder) and os.path.exists(os.path.join(folder, ".git"))
 
 
-def repos_of(paths, env):
+def cannot_read(folder):
+    """Whether `folder` is a folder in which `.git` cannot be looked for (packet c2-gaps R6)."""
+    if not os.path.isdir(folder):
+        return False
+    try:
+        os.stat(os.path.join(folder, ".git"))
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def repos_of(paths, env, unread=None):
     """The tops PATHs name, each once, in the order first named (R1); raises Refused on a PATH
-    that answers none."""
+    that answers none. A child of a folder of checkouts that cannot be read goes to `unread`
+    as (the folder, the child) where a list is given (c2-gaps R6, n10)."""
+    unread = [] if unread is None else unread
     tops = []
     for path in paths:
         try:
@@ -84,11 +99,17 @@ def repos_of(paths, env):
                 names = sorted(os.listdir(here))
             except OSError:
                 raise Refused(path)
-            found = [top_of(os.path.join(here, name), env) for name in names
-                     if is_checkout(os.path.join(here, name))]
-            found = [t for t in found if t]
-            if not found:
+            found, locked = [], []
+            for name in names:
+                child = os.path.join(here, name)
+                if is_checkout(child):
+                    top = top_of(child, env)
+                    (found if top else locked).append(top or child)
+                elif cannot_read(child):
+                    locked.append(child)
+            if not found and not locked:
                 raise Refused(path)
+            unread += [(here, child) for child in locked if (here, child) not in unread]
         else:
             raise Refused(path)
         tops += [t for t in found if t not in tops]

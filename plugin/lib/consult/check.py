@@ -29,6 +29,8 @@ REAP = 3
 # are read by check's own rules (gaps.py, packet c2-gaps R5)
 UNCHECKED = ("design",)
 STATUSES = ("fail", "unknown", "warn", "note", "ok")
+# characters of a row's detail the text form shows; --json keeps it whole (c2-gaps R6, n4)
+DETAIL_CUT = 300
 
 
 class Timeout(Exception):
@@ -217,10 +219,26 @@ def counting(top, files, ran, rows):
             "checkers": ran, "rows": counts or "no rows"}
 
 
+def cut(detail):
+    """`detail` as the text form shows it: its first DETAIL_CUT characters and how many more."""
+    if detail is None or len(detail) <= DETAIL_CUT:
+        return detail
+    return "%s \u2026(%d more)" % (detail[:DETAIL_CUT], len(detail) - DETAIL_CUT)
+
+
+def unread_row(folder, child):
+    """The row of a child of a folder of checkouts that cannot be read (c2-gaps R6, n10)."""
+    return {"name": "checkout %s" % child, "status": "unknown",
+            "detail": "%s cannot be read, so it is not checked" % child,
+            "remedy": "check its permissions", "repo": folder, "kind": None, "checker": None,
+            "file": child, "line": None, "command": None}
+
+
 def run_check(t, paths, as_json, env, walls=None):
     walls = walls or {}
+    unread = []
     try:
-        tops = discover.repos_of(paths or ["."], env)
+        tops = discover.repos_of(paths or ["."], env, unread)
     except discover.Refused as exc:
         t.error("usage.check_path", path=exc.args[0])
         return 2
@@ -232,6 +250,9 @@ def run_check(t, paths, as_json, env, walls=None):
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
                      "bytes": f.bytes, "tokens": f.tokens} for f in files]
         reports.append((top, rows, counting(top, files, ran, rows)))
+    for folder, child in unread:
+        every.append(unread_row(folder, child))
+        reports.append((folder, [every[-1]], None))
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:
@@ -246,7 +267,8 @@ def run_check(t, paths, as_json, env, walls=None):
         shown = [r for r in rows if r["status"] != "ok"]
         if shown:
             t.line("check.repo", path=top)
-            t.table([(r["status"], [r["name"], r["detail"]],
+            t.table([(r["status"], [r["name"], cut(r["detail"])],
                       ("fix: %s" % r["remedy"]) if r["remedy"] else None) for r in shown])
-        t.line("check.count", **count)
+        if count:
+            t.line("check.count", **count)
     return code
