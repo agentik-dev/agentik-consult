@@ -350,14 +350,27 @@ def out_dir(out, env, tops, records=()):
     out = os.path.abspath(out)
     if os.path.exists(out) and not os.path.isdir(out):
         raise Usage("usage.review_out_file", {"path": out})
-    held = holder(out, tops)
-    if held:
-        raise Usage("usage.review_out", {"path": out, "repo": held})
-    for top, folder in records:
-        if holder(out, [folder]):
-            raise Usage("usage.review_out", {"path": out, "repo": "%s (its records folder %s)"
-                                             % (top, folder)})
+    refuse_inside(out, tops, records)
     return out
+
+
+def refuse_inside(path, tops, records=()):
+    """Raises Usage where `path`, by its real path, is a repo's top under review, inside one, or
+    inside one's records folder (`records`, a list of (top, records folder))."""
+    held = holder(path, tops)
+    if held:
+        raise Usage("usage.review_out", {"path": path, "repo": held})
+    for top, folder in records:
+        if holder(path, [folder]):
+            raise Usage("usage.review_out", {"path": path, "repo": "%s (its records folder %s)"
+                                             % (top, folder)})
+
+
+def refuse_outputs(folder, files, names, tops, records=()):
+    """B1 of review 2: each file's own output folder, checked before any run, so an --out that
+    holds a top or a records folder at a repo's subfolder is refused too."""
+    for top, rel, _ in files:
+        refuse_inside(os.path.dirname(os.path.join(folder, names[top], rel)), tops, records)
 
 
 # --- one file's run ----------------------------------------------------------------------------
@@ -564,8 +577,10 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         for top, _, _ in files:
             if top not in tops:
                 tops.append(top)
-        folder = out_dir(out, env, tops, [(top, repo(top).records) for top in tops
-                                          if repo(top).records])
+        records = [(top, repo(top).records) for top in tops if repo(top).records]
+        folder = out_dir(out, env, tops, records)
+        names = subfolders(tops)
+        refuse_outputs(folder, files, names, tops, records)
     except Usage as exc:
         mid, values = exc.args
         t.error(mid, **values)
@@ -578,7 +593,7 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
-           "names": subfolders(tops),
+           "names": names,
            "harness": os.path.abspath(found) if found else None}
     checked = check.context(env, tops)
     every = []
