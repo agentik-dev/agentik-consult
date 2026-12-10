@@ -36,6 +36,20 @@ class N19Folder(LedgerBase):
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.tool_calls(), [])
 
+    def test_n19_a_letter_case_variant_of_the_records_folder_is_that_folder(self):
+        top = self.repo(files=dict(FORMAT2, **{DIR + "/proposed/0009-x.md": "x\n"}))
+        title = os.path.join(top, DIR[:1].upper() + DIR[1:])
+        if not os.path.isdir(title) or not os.path.samefile(title, os.path.join(top, DIR)):
+            self.skipTest("a case-sensitive volume: a case variant is another folder or none")
+        for path in (title, os.path.join(top, DIR.upper()),
+                     os.path.join(top, DIR.upper(), "proposed")):
+            p = self.run_tool("review", "--yes", "--out", self.out, path)
+            self.assertEqual(p.returncode, 2, (path, p.stderr))
+            self.assertIn("name " + os.path.join(top, LED), p.stderr)
+            self.assertEqual(p.stdout, "")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.tool_calls(), [])
+
 
 class N17N18Proposals(LedgerBase):
     FLAGS = ("--title", "--stands", "--choice", "--option", "--recommend", "--area",

@@ -415,14 +415,26 @@ def ledger_target(top, rel, path):
 
 def ledger_folder(here, path, env):
     """Raises Usage where the folder `here` is a ledger's records folder or one under it: it is
-    part of the ledger as a file under it is, so its PATH names the ledger's file (n19)."""
+    part of the ledger as a file under it is, so its PATH names the ledger's file (n19). Decided
+    by file identity, never by the path's text: a spelling in another letter case on a
+    case-insensitive volume is that folder."""
     top = discover.top_of(here, env)
     if not top or not os.path.isfile(os.path.join(top, table.LEDGER)):
         return
-    rel = os.path.relpath(here, os.path.realpath(top)).replace(os.sep, "/")
-    if rel == table.LEDGER_FOLDER or rel.startswith(table.LEDGER_FOLDER + "/"):
-        raise Usage("usage.review_ledger_part", {"path": path,
-                                                  "ledger": os.path.join(top, table.LEDGER)})
+    folder = check.identity(os.path.join(top, table.LEDGER_FOLDER))
+    stop = check.identity(top)
+    if not folder or not stop:
+        return
+    at = os.path.realpath(here)
+    while True:
+        seen = check.identity(at)
+        if seen == folder:
+            raise Usage("usage.review_ledger_part", {"path": path,
+                                                      "ledger": os.path.join(top, table.LEDGER)})
+        up = os.path.dirname(at)
+        if seen == stop or up == at:
+            return
+        at = up
 
 
 def targets(paths, env, left=None):
