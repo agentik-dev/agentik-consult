@@ -6,13 +6,15 @@ ledger's files, the output of the ledger tool's `audit --json` passed as text (o
 ledger whole. The run is review's. The reply holds findings and proposals and never a rewrite.
 
 Each proposal is proved by the tool that owns the ledger: it becomes one argv of the ledger tool's
-`new`, run in turn in a temp copy under the output folder, a new git repo on branch main holding the
-ledger's files and the CLAUDE.md beside it, committed once. What `new` accepts is kept with the
-files it wrote; what it refuses is a `refused` finding with its sentence. `render --lint` runs once
-on the copy after the last proposal. Nothing runs in the repo under review: the person runs the
+`new`, run in its own fresh temp copy under the output folder, a new git repo on branch main
+holding the ledger's files and the CLAUDE.md beside it, committed once, so no proposal's answer
+changes another's. What `new` accepts is kept with its change alone: a file it created whole, and
+of a file it changed, a unified diff against the copy's original; `render --lint` then runs in that
+copy. What it refuses is a `refused` finding with its sentence. Nothing runs in the repo under review: the person runs the
 commands `<repo>/<ledger>.proposals.txt` lists, at the repo's top.
 """
 
+import difflib
 import json
 import os
 import re
@@ -293,17 +295,25 @@ def temp_copy(top, out, env):
     return copy
 
 
+def unified(rel, old, new):
+    """The unified diff, as bytes, of `rel` from `old` to `new` (N4)."""
+    def lines(data):
+        return data.decode("utf-8", errors="replace").splitlines(True)
+    return "".join(difflib.unified_diff(lines(old), lines(new), "a/" + rel, "b/" + rel)) \
+        .encode("utf-8")
+
+
 def keep(n, before, after, folder):
-    """The files `new` wrote, copied under `folder`/n: a file it created whole, and of a file it
-    added to, the text it added (the question); their paths."""
+    """The change `new` made in its copy, under `folder`/n: a file it created whole, and of a
+    file it changed, `<file>.diff`, its unified diff against the copy's original; their paths."""
     kept = []
     for rel in sorted(after):
         old = before.get(rel)
         if old == after[rel]:
             continue
-        data = after[rel][len(old):] if old is not None and after[rel].startswith(old) \
-            else after[rel]
-        path = os.path.join(folder, str(n), rel)
+        name, data = (rel, after[rel]) if old is None else (rel + ".diff",
+                                                           unified(rel, old, after[rel]))
+        path = os.path.join(folder, str(n), name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as fh:
             fh.write(data)
@@ -312,7 +322,7 @@ def keep(n, before, after, folder):
 
 
 def render_lint(exe, led, copy, env):
-    """`render --lint`'s line on the temp copy, after the last proposal."""
+    """`render --lint`'s line on a proposal's temp copy, after `new` accepted it."""
     try:
         code, out, err = check.bounded([exe, "render", "--lint", "--ledger", led], copy,
                                        check.child_env(env), table.WALL)
@@ -325,26 +335,27 @@ def render_lint(exe, led, copy, env):
 
 
 def prove(proposals, top, ctx, folder):
-    """(each proposal's result, render --lint's line, why none was proved or None). A result is
-    {n, proposal, verdict: accepted|refused, said, warnings, written} or {..., sentence}."""
+    """(each proposal's result, why it or the next ones were not proved, or None). A result is
+    {n, proposal, verdict: accepted, said, warnings, written, lint} or {..., refused, sentence}.
+    Each proposal runs in its own fresh temp copy, removed after it (N8)."""
     exe, why = tool(ctx["env"], ctx["tops"])
     if not exe:
-        return [], None, why
+        return [], why
     found = link_in(top, COPIED)
     if found:
-        return [], None, link_why("the ledger's file", found)
-    try:
-        copy = temp_copy(top, ctx["out"], ctx["env"])
-    except Copy as exc:
-        return [], None, "the temp copy could not be made: %s" % exc
-    try:
-        led = os.path.join(copy, table.LEDGER)
-        env = check.child_env(ctx["env"])
-        results = []
-        for n, p in enumerate(proposals, 1):
+        return [], link_why("the ledger's file", found)
+    env = check.child_env(ctx["env"])
+    results = []
+    for n, p in enumerate(proposals, 1):
+        got = {"n": n, "proposal": p}
+        try:
+            copy = temp_copy(top, ctx["out"], ctx["env"])
+        except Copy as exc:
+            return results, "the temp copy could not be made: %s" % exc
+        try:
+            led = os.path.join(copy, table.LEDGER)
             before = files_of(copy)
             argv = [exe, "new", "--ledger", led] + new_words(p)
-            got = {"n": n, "proposal": p}
             try:
                 code, out, err = check.bounded(argv, copy, env, table.WALL)
             except check.Timeout:
@@ -353,16 +364,17 @@ def prove(proposals, top, ctx, folder):
                 code, out, err = None, "", "could not start: %s" % (exc.strerror or exc)
             found = link_in(copy, sorted(set(os.listdir(copy)) - {".git"}))
             if found:
-                return results, None, link_why("after proposal %d, the temp copy's" % n, found)
+                return results, link_why("after proposal %d, the temp copy's" % n, found)
             if code == 0:
                 got.update(verdict="accepted", said=table.lines(out), warnings=table.lines(err),
-                           written=keep(n, before, files_of(copy), folder))
+                           written=keep(n, before, files_of(copy), folder),
+                           lint=render_lint(exe, led, copy, ctx["env"]))
             else:
                 got.update(verdict=REFUSED, sentence=sentence(code, out, err))
             results.append(got)
-        return results, render_lint(exe, led, copy, ctx["env"]), None
-    finally:
-        shutil.rmtree(copy, ignore_errors=True)
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+    return results, None
 
 
 # --- the output (R6) and the row (R8) -----------------------------------------------------------
@@ -371,7 +383,7 @@ def block(lines):
     return [fenced("\n".join(lines))] if lines else []
 
 
-def page(shown, rubric_path, findings, proposals, results, audit_line, lint, why, txt):
+def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt):
     cell = review.cell
     lines = ["# Review of %s" % shown, "", "| item | value |", "|---|---|",
              "| file | %s |" % cell(shown), "| kind | %s |" % KIND,
@@ -383,8 +395,6 @@ def page(shown, rubric_path, findings, proposals, results, audit_line, lint, why
              "| commands | %s |" % cell(txt)]
     if why:
         lines.append("| not proved | %s |" % cell(why))
-    lines.append("| render --lint | %s |" % cell(lint if lint is not None else
-                                                  "not run: no proposal was proved"))
     lines.append("")
     if findings:
         lines += ["| lines | first words | name | test | detail | action |",
@@ -407,6 +417,7 @@ def page(shown, rubric_path, findings, proposals, results, audit_line, lint, why
                 else ["No warning.", ""]
             lines += ["Written, in the output folder:", ""] + \
                 ["- %s" % path for path in r["written"]] + [""]
+            lines += ["`render --lint` in its copy: %s" % r["lint"], ""]
         lines += ["The command, run at the repo's top:", "", fenced(shown_new(p))]
     return "\n".join(lines) + "\n"
 
@@ -440,8 +451,7 @@ def review_ledger(top, rel, rows, ctx):
         review.write_text(raw, out)
         return review.file_row(top, rel, KIND, "unknown", "%s; the raw reply is kept in %s"
                                % (exc, raw), output=raw)
-    results, lint, why = prove(proposals, top, ctx, base + ".proposals") if proposals \
-        else ([], None, None)
+    results, why = prove(proposals, top, ctx, base + ".proposals") if proposals else ([], None)
     found = len(findings)
     refused = [r for r in results if r["verdict"] == REFUSED]
     findings += [{"lines": "", "first_words": r["proposal"]["title"], "name": REFUSED,
@@ -453,7 +463,7 @@ def review_ledger(top, rel, rows, ctx):
                                    if r["verdict"] == "accepted"))
     out_page = base + ".review.md"
     review.write_text(out_page, page(rel, rubric_path, findings, proposals, results,
-                                     audit.get("line"), lint, why, txt))
+                                     audit.get("line"), why, txt))
     detail = "%s, %s, %d refused; %s" % (counted(found, "finding"),
                                          counted(len(proposals), "proposal"), len(refused),
                                          out_page)

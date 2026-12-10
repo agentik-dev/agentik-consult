@@ -49,8 +49,17 @@ if a[0] == "new":
     with open(os.path.join(folder, name), "w") as fh:
         fh.write("---\\nadr: %%d\\ntitle: %%s\\nstatus: proposed\\n---\\n" %% (n, title) +
                  "".join("- %%d.%%d %%s\\n" %% (n, k, s) for k, s in enumerate(said, 1)))
-    with open(os.path.join(top, "OPEN-QUESTIONS.md"), "a") as fh:
-        fh.write("\\n## %%d. %%s\\n\\n**Your answer:**\\n" %% (n, title))
+    qpath = os.path.join(top, "OPEN-QUESTIONS.md")
+    qtext = open(qpath).read() if os.path.exists(qpath) else ""
+    most = spec.get("new-open-most")
+    if most and qtext.count("**Your answer:**\\n") >= most:
+        sys.stderr.write("x new         refused\\n              new: five questions are open\\n")
+        sys.exit(2)
+    asked = "## %%d. %%s\\n\\n**Your answer:**\\n\\n" %% (n, title)
+    mark = "## Decided without asking"
+    qtext = qtext.replace(mark, asked + mark, 1) if mark in qtext else qtext + "\\n" + asked
+    with open(qpath, "w") as fh:
+        fh.write(qtext)
     link = spec.get("new-link")
     if link:
         os.symlink(link, os.path.join(folder, "link"))
@@ -325,9 +334,12 @@ class Proposals(LedgerBase):
         self.assertIn(draft, page)
         with open(draft) as fh:
             self.assertIn("(rewords 3.1)", fh.read())
-        question = self.where(top, LED + ".proposals/1/OPEN-QUESTIONS.md")
+        question = self.where(top, LED + ".proposals/1/OPEN-QUESTIONS.md.diff")
         with open(question) as fh:
-            self.assertEqual(fh.read(), "\n## 6. One colour log\n\n**Your answer:**\n")
+            diff = fh.read().splitlines()
+        self.assertEqual(diff[:2], ["--- a/OPEN-QUESTIONS.md", "+++ b/OPEN-QUESTIONS.md"])
+        self.assertEqual([ln for ln in diff[2:] if ln.startswith(("+", "-"))],
+                         ["+## 6. One colour log", "+", "+**Your answer:**", "+"])
         self.assertIn("new: warning: 6.1 a made-up warning", page)
         news = self.tool_calls("new")
         self.assertEqual(len(news), 2)
@@ -345,6 +357,33 @@ class Proposals(LedgerBase):
         self.assertEqual(lint["argv"][:2], ["render", "--lint"])
         self.assertEqual(os.path.realpath(lint["cwd"]), os.path.realpath(news[0]["cwd"]))
         self.assertIn("render --lint", page)
+
+    def test_proposals_each_runs_in_its_own_copy_and_keeps_only_its_change(self):
+        # N8 and N4 of review 1: the stub refuses once two questions are open, as the real tool
+        # refuses a sixth; in one shared copy the first proposal's question refuses the second
+        top = self.repo(files=FORMAT2)
+        self.spec(CLEAN_SPEC, **{"new-open-most": 2})
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [r] = got["checks"]
+        self.assertEqual((r["proposals"], r["refused"]), (2, 0), r["detail"])
+        news = self.tool_calls("new")
+        self.assertEqual(len(news), 2)
+        self.assertNotEqual(news[0]["cwd"], news[1]["cwd"])
+        out = os.path.realpath(self.out) + os.sep
+        lints = [c for c in self.tool_calls("render") if "--lint" in c["argv"]
+                 and os.path.realpath(c["cwd"]).startswith(out)]
+        self.assertEqual([c["cwd"] for c in lints], [c["cwd"] for c in news])
+        for n, title in ((1, "One colour log"), (2, "Drying time")):
+            other = "Drying time" if n == 1 else "One colour log"
+            with open(self.where(top, LED + ".proposals/%d/OPEN-QUESTIONS.md.diff" % n)) as fh:
+                added = [ln for ln in fh.read().splitlines()
+                         if ln.startswith("+") and not ln.startswith("+++")]
+            self.assertIn("+## 6. %s" % title, added)
+            self.assertFalse([ln for ln in added if other in ln or "Faster" in ln], added)
+        with open(r["output"]) as fh:
+            page = fh.read()
+        self.assertEqual(page.count("`render --lint` in its copy:"), 2, page)
 
     def test_proposals_with_no_ledger_tool_the_row_is_unknown_and_the_page_kept(self):
         top = self.repo(files=FORMAT2)
