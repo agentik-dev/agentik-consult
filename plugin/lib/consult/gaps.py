@@ -37,8 +37,9 @@ NOT_PATH = re.compile(r"[\s<>*?${|]")
 LINE_SUFFIX = re.compile(r"(?::\d+|#[^/#]*)+$")
 # the quotes a span may stand in, dropped first (N3): straight and curly
 QUOTES = "\"'\u201c\u201d\u2018\u2019"
-# the kinds in which a bare file name (no `/`) is read as a path (N3): a skill, an agent or a
-# command names the user's project, which this repo cannot answer for
+# the kinds in which a bare file name (no `/`) or a path whose first segment is `.claude` is
+# read as a path (N3, and the ruling after row 8): a skill, an agent or a command names the
+# user's project there, which this repo cannot answer for
 BARE = ("claude-md", "agents-md", "rule")
 # the file that marks a plugin's root, a base a reference resolves against (B3)
 PLUGIN = os.path.join(".claude-plugin", "plugin.json")
@@ -188,6 +189,9 @@ def path_of(token, kind=None):
     suffixed = bare.endswith(SUFFIXES)
     if "/" not in bare:
         return bare if suffixed and kind in BARE else None
+    # in a skill, an agent or a command, a path under `.claude/` is the user's project's
+    if kind not in BARE and bare.split("/")[0] == ".claude":
+        return None
     # one `/`, no suffix, no trailing `/`: a branch, a media type, an owner's repo, `and/or`,
     # a slash command (`/help`, `/plugin:skill`)
     if bare.count("/") == 1 and not suffixed and not bare.endswith("/"):

@@ -257,6 +257,24 @@ class References(Base):
             ("warn", "CLAUDE.md:5: reference `.claude/gone.md` does not resolve"),
             ("warn", "CLAUDE.md:6: reference `AGENTS.md` does not resolve")])
 
+    def test_references_a_claude_folder_path_in_a_skill_agent_or_command_is_no_path(self):
+        # the coordinator's ruling after row 8: in a skill, an agent or a command a path whose
+        # first segment is `.claude` names the user's project; in a CLAUDE.md it is still read
+        body = "`.claude/paint/config.yaml`, `@.claude/paint/include.md`, `docs/gone.md`\n"
+        head = "---\nname: paint\ndescription: Paint.\n---\n\n"
+        files = with_top("# W\n\n" + body)
+        files.update({"plugin/skills/paint/SKILL.md": head + body,
+                      "plugin/agents/painter.md": head + body,
+                      "plugin/commands/paint.md": head + body})
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `%s` does not resolve" % t)
+            for t in (".claude/paint/config.yaml", "@.claude/paint/include.md", "docs/gone.md")]
+            + [("warn", "%s:6: reference `docs/gone.md` does not resolve" % f)
+               for f in ("plugin/agents/painter.md", "plugin/commands/paint.md",
+                         "plugin/skills/paint/SKILL.md")])
+
 
 class Verbs(Base):
     def setUp(self):
