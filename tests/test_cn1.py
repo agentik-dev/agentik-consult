@@ -9,6 +9,7 @@ import unittest
 
 from tests import test_c0_skeleton as c0
 from tests import test_c1_check as c1
+from tests import test_c2_gaps as c2
 
 
 class N3Plugin(c0.Home):
@@ -101,6 +102,18 @@ class N8Machine(c1.Base):
         p = self.run_tool("check", *tops)
         self.assertEqual(p.stdout.count(line), 1, p.stdout)
         self.assertLess(p.stdout.index(line), p.stdout.index(tops[0]))
+
+
+class N11Spaced(c1.Base):
+    def test_n11_the_spaced_form_with_neither_command_gives_the_hyphen_forms_note(self):
+        got = {}
+        for name, form in (("spaced", "agentik frob paint"), ("hyphen", "agentik-frob paint")):
+            top = self.repo(name=name, files=c2.with_top("# W\n\n`%s`\n" % form))
+            _, report = self.check_json(top)
+            got[name] = c2.consult(report)
+        self.assertEqual(got["spaced"], got["hyphen"])
+        self.assertEqual(got["spaced"], [("note", "agentik-frob is not on PATH, so 1 reference(s) "
+                                          "to its verbs are not checked: CLAUDE.md:3")])
 
 
 if __name__ == "__main__":
