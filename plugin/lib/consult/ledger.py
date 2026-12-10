@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import tempfile
 
 from . import check, review, table
@@ -237,6 +238,33 @@ def git(copy, env, *args):
         raise Copy("git %s exited %d: %s" % (args[0], code, sentence(code, out, err)))
 
 
+def link_in(top, names):
+    """The first path, from `top`, that is a symlink among `names` and everything under the
+    folders among them, read with lstat and never followed; None where there is none (B1)."""
+    for name in names:
+        path = os.path.join(top, name)
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            continue
+        if stat.S_ISLNK(mode):
+            return name
+        if not stat.S_ISDIR(mode):
+            continue
+        for here, dirs, files in os.walk(path):
+            dirs[:] = sorted(dirs)
+            for entry in dirs + sorted(files):
+                full = os.path.join(here, entry)
+                if os.path.islink(full):
+                    return os.path.relpath(full, top).replace(os.sep, "/")
+    return None
+
+
+def link_why(where, rel):
+    return ("%s %s is a symlink, and `new` would write through it, so no proposal was proved"
+            % (where, rel))
+
+
 def temp_copy(top, out, env):
     """A new git repo under the output folder, on branch main, holding the ledger's files and
     the CLAUDE.md beside it as they stand, committed once; raises Copy."""
@@ -302,6 +330,9 @@ def prove(proposals, top, ctx, folder):
     exe, why = tool(ctx["env"], ctx["tops"])
     if not exe:
         return [], None, why
+    found = link_in(top, COPIED)
+    if found:
+        return [], None, link_why("the ledger's file", found)
     try:
         copy = temp_copy(top, ctx["out"], ctx["env"])
     except Copy as exc:
@@ -320,6 +351,9 @@ def prove(proposals, top, ctx, folder):
                 code, out, err = None, "", "no answer inside its wall of %d s" % table.WALL
             except OSError as exc:
                 code, out, err = None, "", "could not start: %s" % (exc.strerror or exc)
+            found = link_in(copy, sorted(set(os.listdir(copy)) - {".git"}))
+            if found:
+                return results, None, link_why("after proposal %d, the temp copy's" % n, found)
             if code == 0:
                 got.update(verdict="accepted", said=table.lines(out), warnings=table.lines(err),
                            written=keep(n, before, files_of(copy), folder))
@@ -425,6 +459,8 @@ def review_ledger(top, rel, rows, ctx):
                                          out_page)
     more = {"findings": found, "proposals": len(proposals), "refused": len(refused),
             "output": out_page, "commands": txt}
+    if why and why.endswith("so no proposal was proved"):
+        return review.file_row(top, rel, KIND, "unknown", "%s; %s" % (why, detail), **more)
     if why:
         return review.file_row(top, rel, KIND, "unknown", "%s, so no proposal was proved; %s"
                                % (why, detail), remedy=table.REMEDY[table.LEDGER_TOOL], **more)

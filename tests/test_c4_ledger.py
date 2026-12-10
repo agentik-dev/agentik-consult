@@ -51,6 +51,9 @@ if a[0] == "new":
                  "".join("- %%d.%%d %%s\\n" %% (n, k, s) for k, s in enumerate(said, 1)))
     with open(os.path.join(top, "OPEN-QUESTIONS.md"), "a") as fh:
         fh.write("\\n## %%d. %%s\\n\\n**Your answer:**\\n" %% (n, title))
+    link = spec.get("new-link")
+    if link:
+        os.symlink(link, os.path.join(folder, "link"))
     sys.stderr.write("new: warning: %%d.1 a made-up warning\\n" %% n)
     sys.stdout.write("new: %%d, `## %%d. %%s` in OPEN-QUESTIONS.md; draft ADR %%d at "
                      "%%s/proposed/%%s\\n" %% (n, n, title, n, records, name))
@@ -354,6 +357,55 @@ class Proposals(LedgerBase):
         self.assertTrue(os.path.isfile(r["output"]))
         [c] = self.calls()
         self.assertIn("audit: %s is not on PATH" % table.LEDGER_TOOL, c["prompt"])
+
+
+class LedgerLinks(LedgerBase):
+    """B1 and N3 of review 1: a symlink among the ledger's files stops every `new`."""
+
+    def unknown_naming(self, top, name):
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 3, got)
+        [r] = got["checks"]
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn(name, r["detail"])
+        self.assertIn("symlink", r["detail"])
+        self.assertTrue(os.path.isfile(r["output"]))
+        return r
+
+    def test_proposals_a_symlink_under_the_records_is_unknown_and_no_new_runs(self):
+        top = self.repo(files=dict(FORMAT2, **{".gitignore": "drafts/\n"}))
+        drafts = os.path.join(top, "drafts")
+        os.makedirs(drafts)
+        os.symlink(drafts, os.path.join(top, DIR, "proposed"))
+        before = tree_sums(top)
+        self.unknown_naming(top, DIR + "/proposed")
+        self.assertEqual(self.tool_calls("new"), [])
+        self.assertEqual(os.listdir(drafts), [])
+        self.assertEqual(tree_sums(top), before)
+
+    def test_proposals_a_symlinked_records_folder_is_unknown_and_no_new_runs(self):
+        top = self.repo(files=FORMAT2)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.rename(os.path.join(top, DIR), elsewhere)
+        os.symlink(elsewhere, os.path.join(top, DIR))
+        self.unknown_naming(top, DIR)
+        self.assertEqual(self.tool_calls("new"), [])
+        self.assertFalse(os.path.exists(os.path.join(elsewhere, "proposed")))
+
+    def test_proposals_a_symlinked_instructions_file_is_unknown_and_no_new_runs(self):
+        top = self.repo(files=FORMAT2)
+        name = "CLAUDE" + ".md"
+        os.rename(os.path.join(top, name), os.path.join(top, "AGENTS.md"))
+        os.symlink("AGENTS.md", os.path.join(top, name))
+        self.unknown_naming(top, name)
+        self.assertEqual(self.tool_calls("new"), [])
+
+    def test_proposals_a_symlink_new_made_in_the_copy_is_unknown(self):
+        top = self.repo(files=FORMAT2)
+        self.spec(CLEAN_SPEC, **{"new-link": os.path.join(self.tmp, "anywhere")})
+        self.unknown_naming(top, DIR + "/proposed/link")
+        with open(self.where(top, LED + ".proposals.txt")) as fh:
+            self.assertEqual(fh.read(), "")
 
 
 class LedgerReadonly(LedgerBase):
