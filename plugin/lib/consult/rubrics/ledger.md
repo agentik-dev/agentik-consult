@@ -20,7 +20,7 @@ Sort each statement under the first name that fits.
 
 For each finding the owner should answer, write one proposal: a question in four parts, as the ledger tool asks the owner. Its title names the subject in a few words. `stands` says where things stand now, in one or two sentences. `choice` is the question, ending in a question mark. `options` holds two to four answers, the recommended one first, each with a short label and what choosing it sets in motion. `recommend` names the recommended answer and why.
 
-Where the answer changes the ledger, give the area of the new record in `area`, its statements in `statements`, and the ids it retires in `retires`. A statement that rewords or replaces one in force ends with `(rewords 1.2)` or `(replaces 1.2)`; write each new statement in the style of the ledger's own. Where the question changes nothing in the ledger yet, leave `area` empty and both lists empty.
+Where the answer changes the ledger, give the area of the new record in `area`, its statements in `statements`, and the ids it retires in `retires`. A statement that rewords or replaces one in force ends with `(rewords 1.2)` or `(replaces 1.2)`; write each new statement in the style of the ledger's own. Each statement holds one RFC 2119 keyword, in capitals: one of MUST, MUST NOT, SHOULD, SHOULD NOT or MAY. The ledger tool refuses a statement with two or more, so a rule that both requires and forbids is written as two statements. Where the question changes nothing in the ledger yet, leave `area` empty and both lists empty.
 
 A finding needs no proposal when it only confirms an audit mark the owner already sees. The ledger tool checks every proposal before the owner sees it, so write each field so it can be pasted as it is.
 
