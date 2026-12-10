@@ -28,7 +28,10 @@ LED, DIR = table.LEDGER, table.LEDGER_FOLDER
 TOOL_STUB = """#!%s
 import json, os, subprocess, sys
 spec = json.load(open(os.environ["CONSULT_STUB_SPEC"]))
-a = sys.argv[1:]
+raw = sys.argv[1:]
+a = []
+for w in raw:  # `--flag=value` read as `--flag value`, as argparse reads it (n17)
+    a += w.split("=", 1) if w.startswith("--") and "=" in w else [w]
 log = os.environ.get("CONSULT_TOOL_LOG")
 
 
@@ -39,7 +42,7 @@ def git(*args):
 
 
 if log:
-    rec = {"argv": a, "cwd": os.getcwd()}
+    rec = {"argv": a, "raw": raw, "cwd": os.getcwd()}
     if a[0] == "new":
         rec.update(tracked=git("ls-files"), branch=git("rev-parse", "--abbrev-ref", "HEAD"))
     with open(log, "a") as fh:
@@ -305,9 +308,9 @@ class LedgerReply(LedgerBase):
         with open(self.where(top, LED + ".proposals.txt")) as fh:
             lines = fh.read().splitlines()
         self.assertEqual(len(lines), 2)
-        self.assertTrue(all(ln.startswith(ledger.SHOWN_TOOL + " new --title ") for ln in lines))
-        self.assertIn("--area Painting", lines[0])
-        self.assertIn("--retires 1.2", lines[0])
+        self.assertTrue(all(ln.startswith(ledger.SHOWN_TOOL + " new --title=") for ln in lines))
+        self.assertIn("--area=Painting", lines[0])
+        self.assertIn("--retires=1.2", lines[0])
         self.assertNotIn("--area", lines[1])
         self.assertTrue(os.path.isdir(self.where(top, LED + ".proposals")))
 

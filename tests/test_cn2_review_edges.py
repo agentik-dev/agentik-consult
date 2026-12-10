@@ -35,3 +35,38 @@ class N19Folder(LedgerBase):
             self.assertEqual(p.stdout, "")
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.tool_calls(), [])
+
+
+class N17N18Proposals(LedgerBase):
+    FLAGS = ("--title", "--stands", "--choice", "--option", "--recommend", "--area",
+             "--statement", "--retires")
+
+    def test_n17_each_field_passes_as_flag_equals_value(self):
+        p = ledger.proposal(1, dict(MERGE, title="-1 colour log"))
+        words = ledger.new_words(p)
+        self.assertIn("--title=-1 colour log", words)
+        self.assertIn("--retires=1.2", words)
+        self.assertEqual([w for w in words if w in self.FLAGS], [])
+        self.assertIn(" new --title='-1 colour log' ", ledger.shown_new(p))
+
+    def test_n17_new_gets_a_field_that_starts_with_a_dash_in_one_word(self):
+        top = self.repo(files=FORMAT2)
+        said = "-1.2 and 3.1 both log each colour."
+        self.harness(stdout=answer(fenced(dict(LEDGER_GOOD, proposals=[dict(MERGE, stands=said)]))))
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [c] = self.tool_calls("new")
+        self.assertIn("--stands=" + said, c["raw"])
+
+    def test_n18_retires_as_one_text_is_split_and_each_part_checked(self):
+        def retires(value):
+            return ledger.proposal(1, dict(MERGE, retires=value))["retires"]
+        self.assertEqual(retires("1.2, 3.1"), ["1.2", "3.1"])
+        self.assertEqual(retires("1.2 3.1,2.1"), ["1.2", "3.1", "2.1"])
+        self.assertEqual(retires("1.2, 3.1 (unbuilt)"), ["1.2", "3.1 (unbuilt)"])
+        self.assertEqual(retires("  "), [])
+        self.assertEqual(retires(["1.2"]), ["1.2"])
+        for bad in ("1.2, three", "1.2;3.1", "1"):
+            with self.assertRaises(review.Unread) as cm:
+                retires(bad)
+            self.assertIn("proposal 1's retires", str(cm.exception))

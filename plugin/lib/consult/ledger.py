@@ -41,6 +41,8 @@ REFUSED = "refused"
 QUESTION = re.compile(r"## \d+\. ")
 HEADING = re.compile(r"^## ", re.M)
 ANSWER = "**Your answer:**"
+# a statement id `retires` takes: A.B, which may end ` (unbuilt)` (`new --help`)
+RETIRED = re.compile(r"\d+\.\d+( \(unbuilt\))?\Z")
 # git for the temp copy: no program the configuration names, no hook, no signing
 GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
        "-c", "commit.gpgsign=false", "-c", "user.name=agentik-consult",
@@ -173,7 +175,11 @@ def proposal(n, p):
         raise wrong("statements", "a list of texts")
     retires = p.get("retires")
     if isinstance(retires, str):
-        retires = [retires] if retires.strip() else []
+        # one text is split on commas and spaces, each part an id (n18)
+        retires = [part for chunk in retires.split(",")
+                   for part in re.split(r" (?!\(unbuilt\))", " ".join(chunk.split())) if part]
+        if not all(RETIRED.match(r) for r in retires):
+            raise wrong("retires", "a list of statement ids")
     if retires is not None and not texts(retires):
         raise wrong("retires", "a list of statement ids")
     return {"title": p["title"], "stands": p["stands"], "choice": p["choice"],
@@ -220,24 +226,28 @@ def one_line(text):
     return " ".join(text.split())
 
 
-def new_words(p):
-    """The words of `new` for proposal `p`, after the verb (R5)."""
-    words = ["--title", p["title"], "--stands", p["stands"], "--choice", p["choice"]]
-    for o in p["options"]:
-        words += ["--option", "%s: %s" % (o["label"], o["effect"])]
-    words += ["--recommend", p["recommend"]]
+def new_pairs(p):
+    """[(flag, value)] of `new` for proposal `p` (R5)."""
+    pairs = [("--title", p["title"]), ("--stands", p["stands"]), ("--choice", p["choice"])]
+    pairs += [("--option", "%s: %s" % (o["label"], o["effect"])) for o in p["options"]]
+    pairs.append(("--recommend", p["recommend"]))
     if p["area"]:
-        words += ["--area", p["area"]]
-    for s in p["statements"]:
-        words += ["--statement", s]
-    for r in p["retires"]:
-        words += ["--retires", r]
-    return words
+        pairs.append(("--area", p["area"]))
+    pairs += [("--statement", s) for s in p["statements"]]
+    pairs += [("--retires", r) for r in p["retires"]]
+    return pairs
+
+
+def new_words(p):
+    """The words of `new` for proposal `p`, after the verb, each `--flag=value`, so a value that
+    starts with `-` reaches `new` as the flag's value (R5, n17)."""
+    return ["%s=%s" % pair for pair in new_pairs(p)]
 
 
 def shown_new(p):
-    """The command a person runs at the repo's top, shell-quoted (R6)."""
-    return " ".join([SHOWN_TOOL, "new"] + [shlex.quote(w) for w in new_words(p)])
+    """The command a person runs at the repo's top, each value shell-quoted (R6, n17)."""
+    return " ".join([SHOWN_TOOL, "new"] + ["%s=%s" % (flag, shlex.quote(value))
+                                           for flag, value in new_pairs(p)])
 
 
 def files_of(folder):
