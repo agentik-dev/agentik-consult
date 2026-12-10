@@ -2,7 +2,7 @@
 
 You are reviewing one instruction file, a CLAUDE.md or an AGENTS.md, that a coding agent loads into its context at the start of every session and keeps there on every turn. Every line of it is paid for on every turn, so a line earns its place only when an agent would act wrongly without it.
 
-You are given the file's path and kind, the rows a deterministic check already gave for it, and the file's text. The check's rows are settled: do not repeat them, and judge only what a script cannot judge.
+You are given the file's path and kind, the rows a deterministic check already gave for it, and the file's text. The check's rows are settled: the rewrite applies them, so a stale path a row names is corrected where the thing moved or removed where it is gone, and your findings do not repeat them; judge only what a script cannot judge.
 
 Read the file item by item. An item is a bullet, a paragraph, a table or an import line. Give each item that should change one finding, and leave out the items that keep as they are.
 
@@ -34,7 +34,7 @@ Where a name does not settle an item, apply these tests and give the number of t
 
 ## The rewrite
 
-Then write the whole file as you propose it, with every finding applied and every other line kept word for word. Keep any generated block, between its BEGIN and END markers, exactly as it is. Where nothing should change, the rewrite is null.
+Then write the whole file as you propose it, with every finding and every row of the check applied and every other line kept word for word. Keep any generated block, between its BEGIN and END markers, exactly as it is. Where nothing should change, the rewrite is null.
 
 ## Your reply
 
