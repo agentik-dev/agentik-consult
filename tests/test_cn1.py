@@ -62,5 +62,30 @@ class N6Arguments(c1.Base):
         self.assertIn("--json is in no git repository", p.stderr)
 
 
+class N7Mutations(c1.Base):
+    """n7: one test for each of review 1's mutations that left the suite green."""
+
+    def test_n7_a_child_runs_in_a_session_of_its_own(self):
+        code, out, _ = c1.check.bounded(
+            [sys.executable, "-c", "import os; print(os.getsid(0), os.getpid())"],
+            self.tmp, c1.check.child_env(self.env), 30)
+        sid, pid = out.split()
+        self.assertEqual((code, sid), (0, pid))
+
+    def test_n7_a_child_gets_git_optional_locks_off(self):
+        self.assertEqual(c1.check.child_env(self.env).get("GIT_OPTIONAL_LOCKS"), "0")
+
+    def test_n7_a_child_gets_pythondontwritebytecode(self):
+        self.assertEqual(c1.check.child_env(self.env).get("PYTHONDONTWRITEBYTECODE"), "1")
+
+    def test_n7_a_script_checker_runs_under_dash_b(self):
+        top = self.repo()
+        _, got = self.in_process([top], {})
+        scripts = [r for r in got["checks"] if r["checker"] in ("doclint", "hygiene")]
+        self.assertTrue(scripts, got["checks"])
+        for r in scripts:
+            self.assertEqual(r["command"][:2], [sys.executable, "-B"], r)
+
+
 if __name__ == "__main__":
     unittest.main()
