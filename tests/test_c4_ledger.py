@@ -182,6 +182,24 @@ class LedgerScope(LedgerBase):
         self.assertEqual(len(said), 1, p.stderr)
         self.assertEqual(got["left_out"], [{"repo": top, "file": LED, "format": "1"}])
 
+    def test_ledger_scope_format_2_with_no_records_folder_says_just_that(self):
+        # N2 of review 1, and m14: the folder check removed reviews this ledger
+        files = {k: v for k, v in FORMAT2.items() if not k.startswith(DIR + "/")}
+        top = self.repo(files=files)
+        said = "says format 2 but has no %s/ folder" % DIR
+        p = self.run_tool("review", "--yes", "--out", self.out, os.path.join(top, LED))
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(said, p.stderr)
+        self.assertNotIn("migrate", p.stderr)
+        self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
+        p, got = self.review_json("--dry-run", top)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn(LED, [f["file"] for f in got["files"]])
+        self.assertEqual([ln for ln in p.stderr.splitlines() if LED in ln],
+                         ["%s %s" % (os.path.join(top, LED), said) + ", so it is left out"])
+        self.assertNotIn("migrate", p.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_ledger_scope_a_record_or_the_questions_file_is_exit_2_naming_the_ledger(self):
         top = self.repo(files=dict(FORMAT2, **{DIR + "/0001-x.md": record(1, "X", "X", [])}))
         for rel in (DIR + "/0001-x.md", "OPEN-QUESTIONS.md"):

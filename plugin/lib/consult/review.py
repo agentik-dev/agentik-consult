@@ -34,6 +34,8 @@ RUBRIC_OF = {"claude-md": "claude-md.md", "agents-md": "claude-md.md", "skill": 
 KINDS = ("claude-md", "agents-md", "skill", "agent")
 LEDGER = "ledger"
 MIGRATE = "%s migrate --plan" % table.LEDGER_TOOL.replace("-", " ", 1)
+# the format review gives a ledger marked 2 with no records' folder beside it (N2 of review 1)
+NO_FOLDER = "2 with no %s/ folder" % table.LEDGER_FOLDER
 HARNESS = "agentik-harness"
 HARNESS_REMEDY = "claude plugin install harness@agentik, then /harness:install-cli"
 LABEL = "consult-review"
@@ -297,7 +299,7 @@ def ledger_format(top):
     matter says 2 and the records' folder stands beside it."""
     fmt = table.ledger_format(os.path.join(top, table.LEDGER))
     if fmt == "2" and not os.path.isdir(os.path.join(top, table.LEDGER_FOLDER)):
-        return "2 with no %s/ folder" % table.LEDGER_FOLDER
+        return NO_FOLDER
     return fmt
 
 
@@ -308,6 +310,9 @@ def ledger_target(top, rel, path):
         raise Usage("usage.review_ledger_part", {"path": path,
                                                   "ledger": os.path.join(top, table.LEDGER)})
     fmt = ledger_format(top)
+    if fmt == NO_FOLDER:
+        raise Usage("usage.review_ledger_no_folder", {"path": path,
+                                                      "folder": table.LEDGER_FOLDER})
     if fmt != "2":
         raise Usage("usage.review_ledger_format", {"path": path, "format": fmt, "migrate": MIGRATE})
     return LEDGER
@@ -665,6 +670,10 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         t.error(mid, **values)
         return 2
     for gone in left:
+        if gone["format"] == NO_FOLDER:
+            t.line("review.ledger_left_no_folder", err=True,
+                   path=os.path.join(gone["repo"], gone["file"]), folder=table.LEDGER_FOLDER)
+            continue
         t.line("review.ledger_left", err=True, path=os.path.join(gone["repo"], gone["file"]),
                format=gone["format"], migrate=MIGRATE)
     if not files:

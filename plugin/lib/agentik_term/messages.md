@@ -22,6 +22,7 @@ This catalogue is the tool's own, not a vendored copy: scripts/sync wrote it onc
 - `usage.review_path`: agentik-consult: review: {path} is in no git repository and holds no checkout; nothing was run
 - `usage.review_kind`: agentik-consult: review: {path} is a file of kind {kind}; review reads claude-md, agents-md, skill and agent files and a format-2 ledger; nothing was run
 - `usage.review_ledger_format`: agentik-consult: review: {path} is a format-{format} ledger, and review reads a format-2 one; `{migrate}` shows the move; nothing was run
+- `usage.review_ledger_no_folder`: agentik-consult: review: {path} says format 2 but has no {folder}/ folder; nothing was run
 - `usage.review_ledger_part`: agentik-consult: review: {path} is part of a ledger, which review reads through its top file: name {ledger}; nothing was run
 - `usage.review_many`: agentik-consult: review: {count} files, over the {most} one run takes; name the files to review; nothing was run
 - `usage.review_out`: agentik-consult: review: the output folder {path} is inside the repo under review {repo}; name one outside it with --out; nothing was run
@@ -32,4 +33,5 @@ This catalogue is the tool's own, not a vendored copy: scripts/sync wrote it onc
 - `review.out_dry`: output folder, not created in a dry run: {path}
 - `review.out`: output folder: {path}
 - `review.none`: no file of the kinds review reads (claude-md, agents-md, skill, agent, a format-2 ledger); nothing was run
+- `review.ledger_left_no_folder`: {path} says format 2 but has no {folder}/ folder, so it is left out
 - `review.ledger_left`: {path}: a format-{format} ledger, left out: review reads a format-2 one; `{migrate}` shows the move
