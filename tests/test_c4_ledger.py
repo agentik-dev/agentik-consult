@@ -77,7 +77,7 @@ if a[0] == "new":
     with open(qpath, "w") as fh:
         fh.write(qtext)
     link = spec.get("new-link")
-    if link:
+    if link and spec.get("new-link-for", title) == title:
         os.symlink(link, os.path.join(folder, "link"))
     sys.stderr.write("new: warning: %%d.1 a made-up warning\\n" %% n)
     sys.stdout.write("new: %%d, `## %%d. %%s` in OPEN-QUESTIONS.md; draft ADR %%d at "
@@ -603,6 +603,25 @@ class LedgerLinks(LedgerBase):
                           for c in self.tool_calls("new")], ["One colour log"])
         self.assertEqual(os.listdir(drafts), [])
         self.assertEqual(r["proposals"], 2, r["detail"])
+        self.assertIn("1 proposal was proved before it", r["detail"])
+
+    def test_proposals_a_link_new_made_after_an_accepted_one_counts_the_proved(self):
+        # N2 of review 2: the second guard fires at proposal 2, after proposal 1 was accepted
+        top = self.repo(files=FORMAT2)
+        self.spec(CLEAN_SPEC, **{"new-link": os.path.join(self.tmp, "anywhere"),
+                                 "new-link-for": "Drying time"})
+        r = self.unknown_naming(top, DIR + "/proposed/link")
+        self.assertNotIn("no proposal was proved", r["detail"])
+        self.assertIn("after proposal 2", r["detail"])
+        self.assertIn("1 proposal was proved before it", r["detail"])
+        with open(r["output"]) as fh:
+            page = fh.read()
+        self.assertNotIn("no proposal was proved", page)
+        self.assertIn("1 proposal was proved before it", page)
+        with open(self.where(top, LED + ".proposals.txt")) as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("'One colour log'", lines[0])
 
     def test_proposals_a_symlink_new_made_in_the_copy_is_unknown(self):
         top = self.repo(files=FORMAT2)

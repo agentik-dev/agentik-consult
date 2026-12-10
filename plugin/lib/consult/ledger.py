@@ -287,9 +287,17 @@ def link_in(top, names):
     return None
 
 
-def link_why(where, rel):
-    return ("%s %s is a symlink, and `new` would write through it, so no proposal was proved"
-            % (where, rel))
+def stopped(results):
+    """How far the proposals got before a stop: none, or how many were proved (N2 of review 2)."""
+    if not results:
+        return "so no proposal was proved"
+    return "so the proposals stopped there: %s proved before it" % (
+        "1 proposal was" if len(results) == 1 else "%d proposals were" % len(results))
+
+
+def link_why(where, rel, results):
+    return "%s %s is a symlink, and `new` would write through it, %s" % (where, rel,
+                                                                         stopped(results))
 
 
 class Link(Exception):
@@ -399,12 +407,13 @@ def render_lint(exe, led, copy, env):
 
 
 def prove(proposals, top, ctx, folder):
-    """(each proposal's result, why it or the next ones were not proved, or None). A result is
+    """(each proposal's result, why it or the next ones were not proved, or None, the remedy for
+    that, or None). A result is
     {n, proposal, verdict: accepted, said, warnings, written, lint} or {..., refused, sentence}.
     Each proposal runs in its own fresh temp copy, removed after it (N8)."""
     exe, why = tool(ctx["env"], ctx["tops"])
     if not exe:
-        return [], why
+        return [], "%s, %s" % (why, stopped([])), table.REMEDY[table.LEDGER_TOOL]
     env = check.child_env(ctx["env"])
     results = []
     for n, p in enumerate(proposals, 1):
@@ -417,9 +426,10 @@ def prove(proposals, top, ctx, folder):
         try:
             copy = temp_copy(top, ctx["out"], ctx["env"])
         except Link as exc:
-            return results, link_why("the ledger's file", exc.rel)
+            return results, link_why("the ledger's file", exc.rel, results), None
         except Copy as exc:
-            return results, "the temp copy could not be made: %s" % exc
+            return results, "the temp copy could not be made: %s, %s" % (exc, stopped(results)), \
+                table.REMEDY[table.LEDGER_TOOL]
         try:
             led = os.path.join(copy, table.LEDGER)
             before = files_of(copy)
@@ -432,7 +442,8 @@ def prove(proposals, top, ctx, folder):
                 code, out, err = None, "", "could not start: %s" % (exc.strerror or exc)
             found = link_in(copy, sorted(set(os.listdir(copy)) - {".git"}))
             if found:
-                return results, link_why("after proposal %d, the temp copy's" % n, found)
+                return results, link_why("after proposal %d, the temp copy's" % n, found,
+                                         results), None
             if code == 0:
                 got.update(verdict="accepted", said=table.lines(out), warnings=table.lines(err),
                            written=keep(n, before, files_of(copy), folder),
@@ -442,7 +453,7 @@ def prove(proposals, top, ctx, folder):
             results.append(got)
         finally:
             shutil.rmtree(copy, ignore_errors=True)
-    return results, None
+    return results, None, None
 
 
 # --- the output (R6) and the row (R8) -----------------------------------------------------------
@@ -519,7 +530,8 @@ def review_ledger(top, rel, rows, ctx):
         review.write_text(raw, out)
         return review.file_row(top, rel, KIND, "unknown", "%s; the raw reply is kept in %s"
                                % (exc, raw), output=raw)
-    results, why = prove(proposals, top, ctx, base + ".proposals") if proposals else ([], None)
+    results, why, remedy = prove(proposals, top, ctx, base + ".proposals") if proposals \
+        else ([], None, None)
     found = len(findings)
     refused = [r for r in results if r["verdict"] == REFUSED]
     findings += [{"lines": "", "first_words": one_line(r["proposal"]["title"]), "name": REFUSED,
@@ -537,11 +549,9 @@ def review_ledger(top, rel, rows, ctx):
                                          out_page)
     more = {"findings": found, "proposals": len(proposals), "refused": len(refused),
             "output": out_page, "commands": txt}
-    if why and why.endswith("so no proposal was proved"):
-        return review.file_row(top, rel, KIND, "unknown", "%s; %s" % (why, detail), **more)
     if why:
-        return review.file_row(top, rel, KIND, "unknown", "%s, so no proposal was proved; %s"
-                               % (why, detail), remedy=table.REMEDY[table.LEDGER_TOOL], **more)
+        return review.file_row(top, rel, KIND, "unknown", "%s; %s" % (why, detail),
+                               remedy=remedy, **more)
     return review.file_row(top, rel, KIND, "ok", detail, **more)
 
 
