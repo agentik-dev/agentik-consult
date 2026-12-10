@@ -14,7 +14,7 @@ import sys
 import time
 import unittest
 
-from tests.test_c1_check import CLEAN, ROOT, Base
+from tests.test_c1_check import CLEAN, CLEAN_SPEC, ROOT, Base
 from consult import cli, review, table  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
 from agentik_term import term  # noqa: E402
 
@@ -228,6 +228,18 @@ class Reply(ReviewBase):
                       text)
         self.assertIn("| before | %d B" % len(CLAUDE_MD), text)
         self.assertEqual(got["out"], self.out)
+
+    def test_reply_a_ledger_tool_refusal_is_kept_whole_as_the_measure(self):
+        refused = {"exit": 2, "stdout": "",
+                   "stderr": "x render      refused\n              render: --draft is not built "
+                             "for this ledger; nothing written\n"}
+        self.spec(CLEAN_SPEC, **{"render-lint": refused})
+        top = self.repo(files=FOUR)
+        p, got = self.review_json("--yes", "--out", self.out, os.path.join(top, "CLAUDE.md"))
+        self.assertEqual(p.returncode, 0, got)
+        self.assertEqual(got["checks"][0]["measures"]["ledger"],
+                         "exit 2: x render refused; render: --draft is not built for this "
+                         "ledger; nothing written")
 
     def test_reply_a_null_rewrite_writes_no_proposal(self):
         self.harness(stdout=answer(fenced(SKILL_GOOD)))

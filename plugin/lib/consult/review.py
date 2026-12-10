@@ -298,11 +298,11 @@ def ledger_line(repo, path, proposed, env, tops):
         return "not measured: no answer inside its wall of %d s" % MEASURE_WALL
     except OSError as exc:
         return "not measured: could not start: %s" % (exc.strerror or exc)
-    said = [ln for ln in table.lines(out) + table.lines(err) if "loads" in ln]
-    if said:
+    every = [" ".join(ln.split()) for ln in table.lines(out) + table.lines(err)]
+    said = [ln for ln in every if "loads" in ln]
+    if said and code == 0:
         return "; ".join(said)
-    first = next(iter(table.lines(out) + table.lines(err)), "no line")
-    return "exit %d: %s" % (code, first)
+    return "exit %d: %s" % (code, "; ".join(ln for ln in every if ln) or "no line")
 
 
 def write_text(path, text):
