@@ -18,15 +18,16 @@ import sys
 
 from agentik_term import term
 
-from . import discover, table
+from . import discover, gaps, table
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKERS = os.path.join(HERE, "checkers")
 OUT_BYTES = 1 << 20
 # seconds the pipes of a child killed at its wall are still read
 REAP = 3
-# the kinds no checker reads today, whose files get a note (R5)
-UNCHECKED = ("rule", "agents-md", "design")
+# the kinds no checker reads today, whose files get a note (c1 R5); the kinds a host loads
+# are read by check's own rules (gaps.py, packet c2-gaps R5)
+UNCHECKED = ("design",)
 STATUSES = ("fail", "unknown", "warn", "note", "ok")
 
 
@@ -182,11 +183,11 @@ def check_repo(top, env, walls, under=()):
             rows += got
             started = started or began
         ran += started
+    rows += gaps.check_repo(repo)
     for f in repo.files:
-        if f.kind and f.read in ([], ["hygiene"]) and (f.kind in UNCHECKED or f.rel.endswith("CLAUDE.local.md")):
+        if f.kind in UNCHECKED and f.read in ([], ["hygiene"]):
             rows.append({"name": "%s %s" % (f.kind, f.shown), "status": "note",
-                         "detail": "not checked: no checker reads %s yet" % (
-                             "CLAUDE.local.md" if f.rel.endswith("CLAUDE.local.md") else f.kind),
+                         "detail": "not checked: no checker reads %s yet" % f.kind,
                          "remedy": None, "repo": top, "kind": f.kind, "checker": None,
                          "file": f.shown, "line": None, "command": None})
     for f in repo.files:
@@ -201,6 +202,9 @@ def counting(top, files, ran, rows):
         if f.kind:
             kinds[f.kind] = kinds.get(f.kind, 0) + 1
     shown = ", ".join("%d %s" % (kinds[k], k) for k in discover.KINDS if k in kinds)
+    loaded = gaps.totals(files)
+    if loaded:
+        shown = "%s; %s" % (shown, loaded)
     statuses = [r["status"] for r in rows]
     counts = ", ".join("%d %s" % (statuses.count(s), s) for s in STATUSES if s in statuses)
     return {"path": top, "files": len(files), "kinds": shown or "none of a kind",
@@ -218,8 +222,8 @@ def run_check(t, paths, as_json, env, walls=None):
     for top in tops:
         rows, files, ran = check_repo(top, env, walls, tops)
         every += rows
-        listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read}
-                    for f in files]
+        listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
+                     "bytes": f.bytes, "tokens": f.tokens} for f in files]
         reports.append((top, rows, counting(top, files, ran, rows)))
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)

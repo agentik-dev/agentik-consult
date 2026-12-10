@@ -139,13 +139,15 @@ def kind_of(rel):
 
 class File(object):
     """One file: `rel` from its base, `base` the top or the records folder, `shown` as the
-    report names it, `kind`, and `read`, the checkers that read it."""
+    report names it, `kind`, `read`, the checkers that read it, and its counts."""
 
     def __init__(self, base, rel, shown, records=False):
         self.base, self.rel, self.shown, self.records = base, rel, shown, records
         self.path = os.path.join(base, rel)
         self.kind = kind_of(rel)
         self.read = []
+        # the counts `check`'s own rules give a file of a loaded kind (gaps.py), else None
+        self.bytes = self.tokens = None
 
 
 class Repo(object):
