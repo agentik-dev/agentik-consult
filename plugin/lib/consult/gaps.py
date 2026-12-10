@@ -164,30 +164,50 @@ def path_of(token):
     if token.startswith("/") and "/" not in token[1:] and \
             not LINE_SUFFIX.sub("", token).endswith(SUFFIXES):
         return None
+    # `@path` is an instruction file's import of `path`
     path = LINE_SUFFIX.sub("", token).rstrip("/")
+    if path.startswith("@"):
+        path = path[1:]
     return path or None
 
 
-def resolves(path, bases, home):
-    """Whether `path` exists, read with `os.path.exists` alone; None where it cannot be judged
-    (a `~` path with no home, or `~user`)."""
+def tails(repo):
+    """Every tail of every listed file's path and of its folders (`a/b/c.md` gives `c.md`,
+    `b/c.md`, `a/b/c.md`, `b`, `a/b` and `a`), from the listing already read: a relative
+    reference that names a file or folder of the repo by its last parts resolves (row 8's
+    misreads: a skill naming `corpus/x.yaml` from the plugin's root, a bare script name)."""
+    out = set()
+    for f in repo.files:
+        parts = f.rel.split("/")
+        for end in range(1, len(parts) + 1):
+            for start in range(end):
+                out.add("/".join(parts[start:end]))
+    return out
+
+
+def resolves(path, bases, home, listed=()):
+    """Whether `path` exists, read with `os.path.exists` alone or found among the listing's
+    tails; None where it cannot be judged (a `~` path with no home, or `~user`)."""
     if path.startswith("~"):
         if not path.startswith("~/") or not home:
             return None
         return os.path.exists(os.path.join(home, path[2:]))
     if os.path.isabs(path):
         return os.path.exists(path)
-    return any(os.path.exists(os.path.join(base, path)) for base in bases)
+    if any(os.path.exists(os.path.join(base, path)) for base in bases):
+        return True
+    norm = os.path.normpath(path)
+    return not norm.startswith("..") and norm in listed
 
 
-def stale(repo, f, data, ctx, commands):
+def stale(repo, f, data, ctx, commands, listed=()):
     """R3 over one file: a warn row for each path that does not resolve; each suite command
     goes to `commands`, by the command that answers its verbs, for `verbs_rows`."""
     rows = []
     text = data.decode("utf-8", errors="replace")
     bases = []
-    for base in (os.path.dirname(f.path), f.base, repo.top):
-        if base not in bases:
+    for base in (os.path.dirname(f.path), f.base, repo.top, repo.records):
+        if base and base not in bases:
             bases.append(base)
     for n, token in spans(text):
         token = token.strip()
@@ -198,7 +218,7 @@ def stale(repo, f, data, ctx, commands):
                 (f, n, m.group(0), form == " ", word, verb))
             continue
         path = path_of(token)
-        if path and resolves(path, bases, ctx.home()) is False:
+        if path and resolves(path, bases, ctx.home(), listed) is False:
             rows.append(warn(repo, f, n, token))
     return rows
 
@@ -239,7 +259,7 @@ def verbs_rows(repo, ctx, commands):
 def check_repo(repo, ctx):
     """The rows of these rules for one repository, `ctx` the run's Context; each file of a
     LOADED kind gains its counts (`bytes`, `tokens`) and `consult` among its checkers."""
-    rows, commands = [], {}
+    rows, commands, listed = [], {}, tails(repo)
     for f in loaded(repo):
         data = read(f)
         if data is None:
@@ -250,7 +270,7 @@ def check_repo(repo, ctx):
         if CHECKER not in f.read:
             f.read.append(CHECKER)
         rows += ceiling(repo, f, f.bytes)
-        rows += stale(repo, f, data, ctx, commands)
+        rows += stale(repo, f, data, ctx, commands, listed)
     return rows + verbs_rows(repo, ctx, commands)
 
 

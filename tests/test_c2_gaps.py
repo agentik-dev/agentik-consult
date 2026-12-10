@@ -165,6 +165,20 @@ class References(Base):
         self.assertEqual(consult(got), [
             ("warn", "sub/CLAUDE.md:1: reference `far.md` does not resolve")])
 
+    def test_references_the_listing_s_tails_and_an_import_resolve(self):
+        # row 8's misreads: a skill names `corpus/x.yaml` from its plugin's root, a script by
+        # its bare name, and an instruction file imports a path with `@`
+        text = ("# W\n\n`corpus/x.yaml`, `paint.sh`, `@docs/here.md`, `scripts/`\n"
+                "`corpus/gone.yaml`, `../outside.md`\n")
+        files = with_top(text)
+        files.update({"plugin/corpus/x.yaml": "x: 1\n", "plugin/scripts/paint.sh": "true\n",
+                      "docs/here.md": "# Here\n"})
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:4: reference `corpus/gone.yaml` does not resolve"),
+            ("warn", "CLAUDE.md:4: reference `../outside.md` does not resolve")])
+
 
 class Verbs(Base):
     def setUp(self):
