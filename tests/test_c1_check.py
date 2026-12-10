@@ -420,6 +420,12 @@ class Unknown(Base):
                              ["render-lint", "render-check", "audit", "backlog-check"], path)
             self.assertTrue(all("inside the repo under review" in r["detail"] for r in rows),
                             rows)
+            # installing alone does not change which command is first on PATH, so the remedy
+            # puts an installed one ahead of the repo's folder and names the install line only
+            # as the way to get one
+            ahead = ("put an installed %s ahead of the repo's folder on PATH; to get one: %s"
+                     % (table.LEDGER_TOOL, table.REMEDY[table.LEDGER_TOOL]))
+            self.assertEqual(set(r["remedy"] for r in rows), {ahead}, path)
             self.assertFalse(os.path.exists(marker), path)
             self.assertEqual(p.returncode, 3, [r for r in got["checks"] if r["status"] == "fail"])
         # the other tool, from the stubs' folder, runs by its absolute path

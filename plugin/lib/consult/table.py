@@ -24,6 +24,15 @@ REMEDY = {
     LEDGER_TOOL: "claude plugin install decisions@agentik, then /decisions:install-cli",
     SESSION: "claude plugin install session@agentik, then /session:install-cli",
 }
+
+
+def inside_remedy(tool):
+    """The remedy for `tool` found on PATH inside a repo under review: installing alone does not
+    change which command is first on PATH, so the install line is only the way to get one."""
+    return ("put an installed %s ahead of the repo's folder on PATH; to get one: %s"
+            % (tool, REMEDY[tool]))
+
+
 WALL = 60
 HYGIENE_WALL = 120
 # the block's markers render reads in a companion AGENTS.md

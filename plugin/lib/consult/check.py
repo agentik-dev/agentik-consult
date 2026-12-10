@@ -126,7 +126,8 @@ def one_run(repo, checker, run, env, walls, under=()):
         if held:
             return [row(repo, run, "unknown", "the %s found on PATH, %s, is inside the repo under "
                         "review %s, so it is not run and %s gave no verdict"
-                        % (run.tool, exe, held, checker.id), remedy=table.REMEDY[run.tool])], False
+                        % (run.tool, exe, held, checker.id),
+                        remedy=table.inside_remedy(run.tool))], False
         argv = [exe] + run.argv[1:]
     else:
         argv = [sys.executable, "-B", os.path.join(CHECKERS, run.script)] + run.argv[1:]
