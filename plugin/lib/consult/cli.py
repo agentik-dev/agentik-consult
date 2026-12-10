@@ -2,6 +2,7 @@
 
     agentik-consult --help | --version | version | help [VERB]
     agentik-consult check [PATH...] [--json]
+    agentik-consult review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]
     agentik-consult describe --json
     agentik-consult doctor [--json]
     agentik-consult install-cli [--prefix P] [--force]
@@ -28,6 +29,7 @@ PLAIN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # help's order, which `describe --json` keeps; the first sentence is the verb's summary
 VERBS = (
     ("check", "Run the suite's checkers over a repo, one report."),
+    ("review", "Propose a rewrite of instruction files, on a person's command."),
     ("doctor", "Check the tool and what it needs."),
     ("describe", "Print what the suite reads of the tool."),
     ("install-cli", "Place the tool's command on PATH."),
@@ -58,13 +60,31 @@ DETAIL = {
         "characters; --json prints one agentik.doctor/1 object with every row and file, whole,",
         "and the exit stays the same.",
     ),
+    "review": (
+        "usage: agentik consult review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]",
+        "",
+        "Asks a model, through `agentik-harness exec`, to review each CLAUDE.md, AGENTS.md,",
+        "skill and agent definition of each PATH's repository (. by default), or each file",
+        "PATH names, against this tool's rubric for its kind, and writes its findings and a",
+        "proposed rewrite outside the repository: --out DIR, else",
+        "$XDG_STATE_HOME/agentik/consult/reviews/<UTC time>/ (~/.local/state where unset).",
+        "Per file: <repo>/<path>.review.md, a row a finding with the file's bytes and",
+        "estimated tokens before and after, and <repo>/<path>.proposed where a rewrite exists.",
+        "Each prompt holds the rubric, `check`'s rows for the file and its text; the harness's",
+        "own defaults choose the lane, host and model. It starts only from a terminal or with",
+        "--yes; it takes at most 10 files a run. Every file git lists is hashed before and",
+        "after each file's run: a change is a fail row and stops the run. --dry-run prints",
+        "each file's kind, rubric, prompt size and command, and starts nothing. Exit 0 when",
+        "every file was reviewed, 1 on a fail, 3 when a file could not be reviewed.",
+    ),
     "doctor": (
         "usage: agentik consult doctor [--json]",
         "",
         "Checks this machine for the tool, one row a check: python (the interpreter at the",
         "3.9 floor), tool (agentik-consult on PATH and whether it is this version), marketplace",
-        "and plugin (as `claude plugin` lists them), and one row for each of the two suite",
-        "tools whose checkers `check` runs. A row that cannot be read is unknown.",
+        "and plugin (as `claude plugin` lists them), one row for each of the two suite",
+        "tools whose checkers `check` runs, and one for `agentik-harness exec`, which",
+        "`review` runs. A row that cannot be read is unknown.",
         "--json prints one agentik.doctor/1 object; the exit code stays the same.",
     ),
     "describe": (
@@ -163,6 +183,32 @@ def cmd_check(t, rest):
     return check.run_check(t, paths, as_json, os.environ)
 
 
+def cmd_review(t, rest):
+    paths, flags, out, words = [], set(), None, list(rest)
+    while words:
+        word = words.pop(0)
+        if word in ("--json", "--dry-run", "--yes") and word not in flags:
+            flags.add(word)
+        elif word == "--out" and out is None:
+            if not words or not words[0] or words[0].startswith("-"):
+                return _refuse(t, "usage.out")
+            out = words.pop(0)
+        elif word.startswith("--out=") and out is None and len(word) > len("--out="):
+            out = word[len("--out="):]
+        elif word.startswith("-"):
+            return _bad_option(t, "review", word)
+        else:
+            paths.append(word)
+    try:
+        tty = bool(sys.stdin) and sys.stdin.isatty()
+    except (ValueError, OSError):
+        tty = False
+    from . import review
+    return review.run_review(t, paths, as_json="--json" in flags, out=out,
+                             dry="--dry-run" in flags, yes="--yes" in flags, env=os.environ,
+                             tty=tty)
+
+
 def cmd_doctor(t, rest):
     for word in rest:
         if word != "--json" or rest.count(word) > 1:
@@ -190,7 +236,7 @@ def cmd_install_cli(t, rest):
     return agentik_install.install_cli(prefix, force=force, takes_force=True)
 
 
-COMMANDS = {"check": cmd_check, "doctor": cmd_doctor, "describe": cmd_describe, "install-cli": cmd_install_cli}
+COMMANDS = {"check": cmd_check, "review": cmd_review, "doctor": cmd_doctor, "describe": cmd_describe, "install-cli": cmd_install_cli}
 
 
 def main(argv=None, out=None, err=None, env=None):
