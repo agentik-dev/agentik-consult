@@ -461,6 +461,22 @@ class Unknown(Base):
             self.assertFalse(os.path.exists(marker), named)
             self.assertEqual(p.returncode, 3, named)
 
+    def test_unknown_a_relative_path_entry_answers_from_checks_own_folder(self):
+        # `bin` holds a different file in check's folder and in the repo's top: the one found
+        # from check's folder runs, by its absolute path, and the repo's never does
+        marker = os.path.join(self.tmp, "repo-tool-ran")
+        top = self.repo_with_its_own_tool(marker)
+        caller = os.path.join(self.tmp, "caller")
+        os.makedirs(os.path.join(caller, "bin"))
+        shutil.copy(os.path.join(self.stubs, table.LEDGER_TOOL), os.path.join(caller, "bin"))
+        p = self.run_tool("check", "--json", top, cwd=caller, PATH="bin:" + self.env["PATH"])
+        got = json.loads(p.stdout)
+        self.assertFalse(os.path.exists(marker))
+        lint = rows_of(got, "render-lint")
+        self.assertEqual([r["status"] for r in lint], ["ok"], lint)
+        self.assertEqual(lint[0]["command"][0], os.path.join(caller, "bin", table.LEDGER_TOOL))
+        self.assertEqual(p.returncode, 0, [r for r in got["checks"] if r["status"] != "ok"])
+
     def test_unknown_a_child_that_leaves_its_group_holds_check_a_bounded_time(self):
         pid_file = os.path.join(self.tmp, "escaped.pid")
 
