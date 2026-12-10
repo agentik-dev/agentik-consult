@@ -278,15 +278,15 @@ class LedgerPrompt(LedgerBase):
             "## 4. Faster drying\n\n**Where things stand.** An hour.\n\n**The choice.** Should "
             "a widget dry faster?\n\n**Your answer:**\n"])
 
-    def test_ledger_prompt_dry_run_prints_the_audits_command_and_starts_nothing(self):
+    def test_ledger_prompt_dry_run_prints_the_audits_command_and_starts_only_audit(self):
         top = self.repo(files=FORMAT2)
         p = self.run_tool("review", "--dry-run", os.path.join(top, LED))
         self.assertEqual(p.returncode, 0, p.stderr)
         led, tool = re.escape(LED), re.escape(table.LEDGER_TOOL)
         self.assertRegex(p.stdout, led + r": ledger, rubric ledger\.md, prompt [\d,]+ B")
         self.assertRegex(p.stdout, led + r": audit \S*" + tool + r" audit --json --ledger \S+" +
-                         led + r": found on PATH")
-        self.assertEqual(self.tool_calls(), [])
+                         led + r": its audit answers for this format-2 ledger")
+        self.assertEqual([c["argv"][0] for c in self.tool_calls()], ["audit"])  # n21
         self.assertEqual(self.calls(), [])
 
 

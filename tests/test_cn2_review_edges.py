@@ -70,3 +70,20 @@ class N17N18Proposals(LedgerBase):
             with self.assertRaises(review.Unread) as cm:
                 retires(bad)
             self.assertIn("proposal 1's retires", str(cm.exception))
+
+
+class N21DryAudit(LedgerBase):
+    def test_n21_the_dry_run_says_whether_audit_answers_for_format_2(self):
+        top = self.repo(files=FORMAT2)
+        p = self.run_tool("review", "--dry-run", os.path.join(top, LED))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertRegex(p.stdout, re.escape(LED) + r": audit \S+ audit --json --ledger \S+: "
+                         r"its audit answers for this format-2 ledger\n")
+        self.spec(CLEAN_SPEC, audit=RECORDED["audit format-2"])
+        p, got = self.review_json("--dry-run", os.path.join(top, LED))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        [f] = got["files"]
+        self.assertFalse(f["audit"]["answers"])
+        self.assertIn("its audit gives no answer for this format-2 ledger: ", f["audit"]["state"])
+        self.assertEqual([c["argv"][0] for c in self.tool_calls()], ["audit", "audit"])
+        self.assertEqual(self.calls(), [])

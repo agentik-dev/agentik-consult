@@ -566,8 +566,9 @@ def review_ledger(top, rel, rows, ctx):
 
 
 def dry_facts(top, rel, env, tops):
-    """(the prompt's size without check's rows and audit's output, audit's command, whether the
-    ledger tool is found to answer it); it starts nothing (R8)."""
+    """(the prompt's size without check's rows and audit's output, audit's command, a sentence
+    on whether audit answers for this ledger's format, and whether it does). It runs `audit`,
+    which writes nothing, and starts nothing else (R8, n21)."""
     path = os.path.join(top, rel)
     _, rubric_text = review.rubric(KIND)
     questions = open_questions(read(os.path.join(top, QUESTIONS)) or "")
@@ -575,4 +576,10 @@ def dry_facts(top, rel, env, tops):
                             audit_line="audit: not run in this dry run").encode("utf-8"))
     exe, why = tool(env, tops)
     command = " ".join(shlex.quote(w) for w in audit_argv(exe or table.LEDGER_TOOL, path))
-    return size, command, "found on PATH" if exe else why
+    if not exe:
+        return size, command, why, False
+    out, line = run_audit(path, top, env, tops)
+    if out is not None:
+        return size, command, "its audit answers for this format-2 ledger", True
+    return size, command, "its audit gives no answer for this format-2 ledger: %s" \
+        % line[len("audit: "):], False

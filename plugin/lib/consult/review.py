@@ -614,19 +614,20 @@ def shown_command(exe):
 
 def dry_run(t, files, as_json, out, exe, env, tops, left=()):
     """R4's dry run: per file the kind, the rubric, the prompt's size and the command, and for a
-    ledger the audit's command and whether the ledger tool is found to answer it (c4 R8); it
-    starts no checker, no tool and no harness, so the prompt is measured without check's rows."""
+    ledger the audit's command and whether its audit answers for the ledger's format (c4 R8,
+    n21); it starts no checker and no harness, and of the tools only the ledger tool's audit,
+    which writes nothing, so the prompt is measured without check's rows."""
     from . import ledger
     plan = []
     exe = os.path.abspath(exe) if exe else None
     for top, rel, kind in files:
         rubric_path, rubric_text = rubric(kind)
         if kind == LEDGER:
-            size, command, state = ledger.dry_facts(top, rel, env, tops)
+            size, command, state, answers = ledger.dry_facts(top, rel, env, tops)
             plan.append({"repo": top, "file": rel, "kind": kind,
                          "rubric": os.path.basename(rubric_path), "bytes": size,
                          "tokens": gaps.tokens(size), "command": shown_command(exe),
-                         "audit": {"command": command, "state": state}})
+                         "audit": {"command": command, "state": state, "answers": answers}})
             continue
         try:
             with open(os.path.join(top, rel), "rb") as fh:
