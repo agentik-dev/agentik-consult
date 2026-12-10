@@ -163,18 +163,51 @@ def shaped(key, value):
     return isinstance(value, str)
 
 
-def parse_reply(text, allowed):
-    """(findings, rewrite) of a reply in R5's shape; raises Unread."""
-    fences = list(FENCE_LINE.finditer(text))
-    marked = [m for m in fences if m.group(2).lower() == "json"]
-    start = (marked or fences)[0].end() if fences else 0
-    at = text.find("{", start)
+def blocks(text):
+    """The text of each fenced block of `text`, in order; an unclosed one runs to the end."""
+    found, opened = [], None
+    for m in FENCE_LINE.finditer(text):
+        if opened is None:
+            opened = m
+        elif (m.group(1)[0] == opened.group(1)[0] and len(m.group(1)) >= len(opened.group(1))
+              and not m.group(2)):
+            found.append(text[opened.end():m.start()])
+            opened = None
+    if opened is not None:
+        found.append(text[opened.end():])
+    return found
+
+
+def reply_in(block):
+    """The object `block` holds when it parses and names `findings`, else None."""
+    at = block.find("{")
     if at < 0:
-        raise Unread("the reply holds no JSON object")
+        return None
     try:
-        data, _ = json.JSONDecoder().raw_decode(text, at)
-    except (ValueError, RecursionError) as exc:
-        raise Unread("the reply's JSON does not parse: %s" % exc)
+        data, _ = json.JSONDecoder().raw_decode(block, at)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) and "findings" in data else None
+
+
+def parse_reply(text, allowed):
+    """(findings, rewrite) of a reply in R5's shape; raises Unread. Of several fenced blocks the
+    last that parses and holds `findings` is the reply (N5); with none, the first block marked
+    json, else the first block, else the text, is read and its fault said."""
+    replies = [d for d in (reply_in(b) for b in blocks(text)) if d is not None]
+    if replies:
+        data = replies[-1]
+    else:
+        fences = list(FENCE_LINE.finditer(text))
+        marked = [m for m in fences if m.group(2).lower() == "json"]
+        start = (marked or fences)[0].end() if fences else 0
+        at = text.find("{", start)
+        if at < 0:
+            raise Unread("the reply holds no JSON object")
+        try:
+            data, _ = json.JSONDecoder().raw_decode(text, at)
+        except (ValueError, RecursionError) as exc:
+            raise Unread("the reply's JSON does not parse: %s" % exc)
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
             or "rewrite" not in data:
         raise Unread("the reply is not one object with findings and rewrite")
