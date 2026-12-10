@@ -49,5 +49,18 @@ class N2Tool(c0.Home):
         self.assertIn(tree, row["detail"])
 
 
+class N6Arguments(c1.Base):
+    def test_n6_check_double_dash_names_a_path_that_starts_with_a_dash(self):
+        top = self.repo(name="-x")
+        p = self.run_tool("check", "--json", "--", "-x", cwd=self.tmp)
+        self.assertNotEqual(p.returncode, 2, p.stderr)
+        got = json.loads(p.stdout)
+        self.assertEqual({r["repo"] for r in got["checks"]}, {top})
+        # after `--` every word is a path: `--json` there names a folder that is in no repo
+        p = self.run_tool("check", "--", "-x", "--json", cwd=self.tmp)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--json is in no git repository", p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

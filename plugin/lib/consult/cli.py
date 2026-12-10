@@ -1,7 +1,7 @@
 """The command line of agentik-consult (CLI style guide sections 1 and 4.7; GUIDE section 10).
 
     agentik-consult --help | --version | version | help [VERB]
-    agentik-consult check [PATH...] [--json]
+    agentik-consult check [PATH...] [--json] [-- PATH...]
     agentik-consult review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]
     agentik-consult describe --json
     agentik-consult doctor [--json]
@@ -48,7 +48,7 @@ EXITS = (
 
 DETAIL = {
     "check": (
-        "usage: agentik consult check [PATH...] [--json]",
+        "usage: agentik consult check [PATH...] [--json] [-- PATH...]",
         "",
         "Runs the suite's own checkers over each PATH's git repository (. by default), and",
         "over each checkout a folder of checkouts holds, and prints one report: each repo's",
@@ -184,7 +184,13 @@ def cmd_describe(t, rest):
 
 def cmd_check(t, rest):
     paths, as_json = [], False
-    for word in rest:
+    words = list(rest)
+    while words:
+        word = words.pop(0)
+        if word == "--":
+            # n6: every word after `--` is a path, one that starts with `-` included
+            paths += words
+            break
         if word == "--json" and not as_json:
             as_json = True
         elif word.startswith("-"):
