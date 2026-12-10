@@ -44,6 +44,9 @@ if log:
         fh.write(json.dumps(rec) + "\\n")
 if a[0] == "new":
     title = a[a.index("--title") + 1]
+    made = spec.get("new-make-link")
+    if made and not os.path.lexists(made[0]):
+        os.symlink(made[1], made[0])
     led = a[a.index("--ledger") + 1]
     records = os.environ["CONSULT_RECORDS"]
     top = os.path.dirname(os.path.abspath(led))
@@ -519,13 +522,33 @@ class LedgerLinks(LedgerBase):
         self.assertEqual(self.tool_calls("new"), [])
         self.assertFalse(os.path.exists(os.path.join(elsewhere, "proposed")))
 
-    def test_proposals_a_symlinked_instructions_file_is_unknown_and_no_new_runs(self):
+    def test_proposals_a_symlinked_instructions_file_is_copied_by_its_content(self):
+        # N3 of review 2: a CLAUDE.md linked to AGENTS.md is copied as a file, never as a link
         top = self.repo(files=FORMAT2)
         name = "CLAUDE" + ".md"
         os.rename(os.path.join(top, name), os.path.join(top, "AGENTS.md"))
         os.symlink("AGENTS.md", os.path.join(top, name))
-        self.unknown_naming(top, name)
-        self.assertEqual(self.tool_calls("new"), [])
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [r] = got["checks"]
+        self.assertEqual((r["status"], r["proposals"], r["refused"]), ("ok", 2, 0), r["detail"])
+        news = self.tool_calls("new")
+        self.assertEqual(len(news), 2)
+        for c in news:
+            self.assertIn(name, c["tracked"] or [], c)
+
+    def test_proposals_a_link_made_in_the_repo_during_the_run_reaches_no_later_copy(self):
+        # B1 of review 2: another process links the records' proposed/ folder to an ignored
+        # folder of the repo while proposal 1's `new` runs; proposal 2's copy refuses it
+        top = self.repo(files=dict(FORMAT2, **{".gitignore": "drafts/\n%s/proposed\n" % DIR}))
+        drafts = os.path.join(top, "drafts")
+        os.makedirs(drafts)
+        self.spec(CLEAN_SPEC, **{"new-make-link": [os.path.join(top, DIR, "proposed"), drafts]})
+        r = self.unknown_naming(top, DIR + "/proposed")
+        self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
+                          for c in self.tool_calls("new")], ["One colour log"])
+        self.assertEqual(os.listdir(drafts), [])
+        self.assertEqual(r["proposals"], 2, r["detail"])
 
     def test_proposals_a_symlink_new_made_in_the_copy_is_unknown(self):
         top = self.repo(files=FORMAT2)

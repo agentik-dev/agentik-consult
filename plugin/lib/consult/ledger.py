@@ -31,7 +31,8 @@ KIND = review.LEDGER
 SHOWN_TOOL = table.LEDGER_TOOL.replace("-", " ", 1)
 QUESTIONS = "OPEN-QUESTIONS.md"
 # the files of the temp copy, from the ledger's top (R5)
-COPIED = (table.LEDGER, table.LEDGER_FOLDER, QUESTIONS, "PREFERENCES.md", "CLAUDE.md")
+INSTRUCTIONS = "CLAUDE.md"
+COPIED = (table.LEDGER, table.LEDGER_FOLDER, QUESTIONS, "PREFERENCES.md", INSTRUCTIONS)
 # R4's proposal, its text fields, and the finding a refusal gives
 PROPOSAL_FIELDS = ("title", "stands", "choice", "options", "recommend", "area", "statements",
                    "retires")
@@ -291,22 +292,56 @@ def link_why(where, rel):
             % (where, rel))
 
 
+class Link(Exception):
+    """A symlink met among the ledger's files as they are copied; `rel` is its path (B1)."""
+
+    def __init__(self, rel):
+        Exception.__init__(self, rel)
+        self.rel = rel
+
+
+def copy_in(top, rel, copy):
+    """Copy `rel` from `top` into `copy`, each path read with lstat as it is met: a folder walked,
+    a regular file copied as a new file, a symlink refused with Link (the CLAUDE.md beside the
+    ledger aside, copied by its content: N3), anything else left out; True where something was
+    copied (B1 of review 2)."""
+    src, dst = os.path.join(top, rel), os.path.join(copy, rel)
+    try:
+        mode = os.lstat(src).st_mode
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(mode):
+        if rel != INSTRUCTIONS:
+            raise Link(rel)
+        if not os.path.isfile(src):
+            return False
+        mode = stat.S_IFREG
+    if stat.S_ISDIR(mode):
+        os.mkdir(dst)
+        for name in sorted(os.listdir(src)):
+            copy_in(top, rel + "/" + name, copy)
+        return True
+    if not stat.S_ISREG(mode):
+        return False
+    with open(src, "rb") as fh, open(dst, "xb") as out:
+        shutil.copyfileobj(fh, out)
+    return True
+
+
 def temp_copy(top, out, env):
     """A new git repo under the output folder, on branch main, holding the ledger's files and
-    the CLAUDE.md beside it as they stand, committed once; raises Copy."""
+    the CLAUDE.md beside it as they stand, committed once, with no symlink in it; raises Link
+    where one is met among the ledger's files, else Copy on a failure."""
     copy = tempfile.mkdtemp(prefix=".ledger-", dir=out)
     taken = []
     try:
         for name in COPIED:
-            src, dst = os.path.join(top, name), os.path.join(copy, name)
-            if os.path.isdir(src) and not os.path.islink(src):
-                shutil.copytree(src, dst, symlinks=True)
-            elif os.path.isfile(src):
-                shutil.copyfile(src, dst)
-            else:
-                continue
-            taken.append(name)
-    except (OSError, shutil.Error) as exc:
+            if copy_in(top, name, copy):
+                taken.append(name)
+    except Link:
+        shutil.rmtree(copy, ignore_errors=True)
+        raise
+    except OSError as exc:
         shutil.rmtree(copy, ignore_errors=True)
         raise Copy("the ledger's files could not be copied: %s" % exc)
     try:
@@ -365,9 +400,6 @@ def prove(proposals, top, ctx, folder):
     exe, why = tool(ctx["env"], ctx["tops"])
     if not exe:
         return [], why
-    found = link_in(top, COPIED)
-    if found:
-        return [], link_why("the ledger's file", found)
     env = check.child_env(ctx["env"])
     results = []
     for n, p in enumerate(proposals, 1):
@@ -379,6 +411,8 @@ def prove(proposals, top, ctx, folder):
             continue
         try:
             copy = temp_copy(top, ctx["out"], ctx["env"])
+        except Link as exc:
+            return results, link_why("the ledger's file", exc.rel)
         except Copy as exc:
             return results, "the temp copy could not be made: %s" % exc
         try:
