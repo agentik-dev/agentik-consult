@@ -224,6 +224,21 @@ def changed(before, after):
     return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
 
 
+def snapshots(tops, env):
+    """{top: its snapshot} of every repo under review (N3)."""
+    return {top: snapshot(top, env) for top in tops}
+
+
+def moves(own, before, after):
+    """The paths that changed in any repo under review: from `own`'s top for its own files, whole
+    for another repo's."""
+    found = []
+    for top in before:
+        found += [rel if top == own else os.path.join(top, rel)
+                  for rel in changed(before[top], after[top])]
+    return found
+
+
 # --- the files and the output folder (R1, R6) --------------------------------------------------
 
 def targets(paths, env):
@@ -511,12 +526,12 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
     checked = check.context(env, tops)
     every = []
     for top, rel, kind in files:
-        before = snapshot(top, env)
+        before = snapshots(tops, env)
         if top not in rows_of:
             rows_of[top] = check.check_repo(top, env, walls or {}, tops, checked)[0]
         mine = [r for r in rows_of[top] if r.get("file") == rel]
         got = review_file(top, rel, kind, mine, ctx)
-        moved = changed(before, snapshot(top, env))
+        moved = moves(top, before, snapshots(tops, env))
         if moved:
             got = file_row(top, rel, kind, "fail", "the repo's files changed during this file's "
                            "run, so the run stopped: %s" % ", ".join(moved), changed=moved)
