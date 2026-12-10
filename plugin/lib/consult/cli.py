@@ -51,7 +51,12 @@ DETAIL = {
         "rows that are not ok, then a line counting its files by kind, the checkers run and",
         "the rows by status. A row's status is its checker's verdict; a checker that gives",
         "none, or whose command is absent, is unknown. It writes nothing and starts no model.",
-        "--json prints one agentik.doctor/1 object with every row and file; the exit stays.",
+        "Its own rules (checker consult) read the files a host loads (CLAUDE.md, AGENTS.md,",
+        "rules, skills, agents, commands): an AGENTS.md over 3,000 B fails; a code span naming",
+        "a path or an `agentik` verb that does not resolve warns; each file's bytes and an",
+        "estimate of its tokens (bytes / 4) are counted. The text form cuts a detail at 300",
+        "characters; --json prints one agentik.doctor/1 object with every row and file, whole,",
+        "and the exit stays the same.",
     ),
     "doctor": (
         "usage: agentik consult doctor [--json]",
