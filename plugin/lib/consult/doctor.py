@@ -122,6 +122,18 @@ def check_tool(env):
             INSTALL_HINT)
 
 
+def _raise(exc):
+    raise exc
+
+
+def listed(ai, root):
+    """install-cli's files of `root`; a folder that cannot be listed raises its OSError where
+    os.walk alone would drop it, so a tree never read is never said to differ (review 1 B2)."""
+    for _, dirs, _ in os.walk(root, onerror=_raise):
+        dirs[:] = [d for d in dirs if d not in ai.SKIP_DIRS]
+    return ai._walk(root)
+
+
 def same_code(found):
     """n2: the command on PATH at this version, judged by content: the files of the frozen tree
     its launcher names, hashed as install-cli names a tree, against this code's. A stale tree at
@@ -133,9 +145,9 @@ def same_code(found):
         return "ok", "%s %s; it names no frozen tree, so its code is not compared" % (
             found, VERSION), None
     try:
-        theirs = ai._hash(ai._walk(tree))
+        theirs = ai._hash(listed(ai, tree))
         lib, manifest, door = ai._source()
-        files = ai._walk(lib)
+        files = listed(ai, lib)
         files[ai.MANIFEST], files[ai.DOOR] = manifest, door
         ours = ai._hash(files)
     except OSError as exc:

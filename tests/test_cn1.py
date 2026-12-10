@@ -53,6 +53,17 @@ class N2Tool(c0.Home):
         self.assertIn("same version %s" % c0.VERSION, row["detail"])
         self.assertIn(tree, row["detail"])
 
+    def test_n2_a_folder_of_the_tree_that_cannot_be_listed_is_unknown(self):
+        """review 1 B2: a folder the walk cannot list was never compared, as an unreadable
+        file was not: unknown, never a warn that its files differ."""
+        bin_, tree = self.placed()
+        folder = os.path.join(tree, "consult", "rubrics")
+        os.chmod(folder, 0)
+        self.addCleanup(os.chmod, folder, 0o755)
+        row = self.tool_row(bin_)
+        self.assertEqual(row["status"], "unknown", row)
+        self.assertIn("could not be compared", row["detail"])
+
 
 class N6Arguments(c1.Base):
     def test_n6_check_double_dash_names_a_path_that_starts_with_a_dash(self):
