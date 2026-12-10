@@ -45,8 +45,9 @@ def child_env(env):
     return out
 
 
-def bounded(argv, cwd, env, wall):
-    """(exit, stdout, stderr) of `argv`, killed with its process group at `wall` seconds."""
+def bounded(argv, cwd, env, wall, cap=OUT_BYTES):
+    """(exit, stdout, stderr) of `argv`, killed with its process group at `wall` seconds; each
+    stream is cut at `cap` bytes."""
     child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
@@ -72,7 +73,7 @@ def bounded(argv, cwd, env, wall):
             except subprocess.TimeoutExpired:
                 pass
         raise Timeout()
-    decode = lambda b: b[:OUT_BYTES].decode("utf-8", errors="replace")
+    decode = lambda b: b[:cap].decode("utf-8", errors="replace")
     return child.returncode, decode(out), decode(err)
 
 

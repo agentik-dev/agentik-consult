@@ -37,6 +37,8 @@ WALL = 600
 MEASURE_WALL = 60
 # files one run takes (R1)
 MOST = 10
+# the bytes of a reply review reads (N9): a longer one is an unknown row, its first MiB kept
+REPLY_BYTES = 1 << 20
 # a rubric's name line, in its `## The names` section: `- **name**: meaning`
 NAME_LINE = re.compile(r"^- \*\*([^*]+)\*\*: ")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([A-Za-z]*)[ \t]*$", re.M)
@@ -452,7 +454,8 @@ def review_file(top, rel, kind, rows, ctx):
     try:
         argv = harness_argv(exe, cwd, prompt)
         try:
-            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"])
+            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
+                                           cap=REPLY_BYTES + 1)
         except check.Timeout:
             return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
                             % (HARNESS, ctx["wall"]))
@@ -462,6 +465,13 @@ def review_file(top, rel, kind, rows, ctx):
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     raw = base + ".reply.txt"
+    whole = out.encode("utf-8")
+    if code == 0 and len(whole) > REPLY_BYTES:
+        os.makedirs(os.path.dirname(raw), exist_ok=True)
+        with open(raw, "wb") as fh:
+            fh.write(whole[:REPLY_BYTES])
+        return file_row(top, rel, kind, "unknown", "%s's reply is over 1 MiB, so it was not read; "
+                        "its first 1 MiB is kept in %s" % (HARNESS, raw), output=raw)
     if code != 0:
         said = next(iter(table.lines(err) + table.lines(out)), "")
         write_text(raw, out + err)
