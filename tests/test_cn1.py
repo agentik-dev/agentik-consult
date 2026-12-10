@@ -20,5 +20,34 @@ class N3Plugin(c0.Home):
             "(claude plugin install consult@agentik)"))
 
 
+class N2Tool(c0.Home):
+    def placed(self):
+        prefix = os.path.join(self.tmp, "pfx")
+        p = self.run_tool("install-cli", "--prefix", prefix)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        share = os.path.join(prefix, "share", "agentik-consult")
+        trees = [d for d in os.listdir(share) if not d.startswith(".")]
+        self.assertEqual(len(trees), 1, trees)
+        return os.path.join(prefix, "bin"), os.path.join(share, trees[0])
+
+    def tool_row(self, bin_):
+        p = self.run_tool("doctor", "--json", PATH=self.stubs + ":" + bin_ + ":/usr/bin:/bin")
+        return {c["name"]: c for c in json.loads(p.stdout)["checks"]}["tool"]
+
+    def test_n2_the_same_code_at_this_version_is_ok(self):
+        bin_, _ = self.placed()
+        row = self.tool_row(bin_)
+        self.assertEqual(row["status"], "ok", row)
+
+    def test_n2_a_stale_tree_at_the_same_version_is_a_warn(self):
+        bin_, tree = self.placed()
+        with open(os.path.join(tree, "consult", "table.py"), "a") as fh:
+            fh.write("# an older line\n")
+        row = self.tool_row(bin_)
+        self.assertEqual((row["status"], row["remedy"]), ("warn", "/consult:install-cli"), row)
+        self.assertIn("same version %s" % c0.VERSION, row["detail"])
+        self.assertIn(tree, row["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()
