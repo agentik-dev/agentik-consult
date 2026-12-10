@@ -19,7 +19,7 @@ import sys
 from agentik_term import catalogue, term
 
 from . import VERSION
-from .table import TOOLS
+from .table import LEDGER, LEDGER_TOOL, TOOLS
 
 TOOL = "agentik-consult"
 SHOWN = "agentik consult"
@@ -35,6 +35,8 @@ VERBS = (
     ("install-cli", "Place the tool's command on PATH."),
 )
 NAMES = tuple(name for name, _ in VERBS)
+# the kinds review reads, as review.py names them; describe imports no module that starts a process
+REVIEW_KINDS = ("claude-md", "agents-md", "skill", "agent", "ledger")
 
 EXITS = (
     "exit codes:",
@@ -76,6 +78,14 @@ DETAIL = {
         "after each file's run: a change is a fail row and stops the run. --dry-run prints",
         "each file's kind, rubric, prompt size and command, and starts nothing. Exit 0 when",
         "every file was reviewed, 1 on a fail, 3 when a file could not be reviewed.",
+        "",
+        "A format-2 %s is reviewed too (a ledger of another format is left out with" % LEDGER,
+        "one line naming `%s migrate --plan`). Its prompt adds the" % LEDGER_TOOL.replace("-", " ", 1),
+        "ledger's open questions and `%s audit --json`; the reply's findings and" % LEDGER_TOOL,
+        "proposals never rewrite it. Each proposal runs as `%s new` in a temp copy" % LEDGER_TOOL,
+        "of the ledger, outside the repo: <repo>/%s.review.md holds the findings and" % LEDGER,
+        "each proposal's verdict and command, <repo>/%s.proposals/ the drafts, and" % LEDGER,
+        "<repo>/%s.proposals.txt the commands, one a line, for a person to run." % LEDGER,
     ),
     "doctor": (
         "usage: agentik consult doctor [--json]",
@@ -138,7 +148,9 @@ def describe_answer():
         "needs": [{"name": name, "kind": "program", "optional": True,
                    "why": "check runs its checkers; without it they are unknown rows"}
                   for name in TOOLS],
-        "verbs": [{"name": name, "summary": summary, "top": False} for name, summary in VERBS],
+        "verbs": [dict({"name": name, "summary": summary, "top": False},
+                       **({"kinds": list(REVIEW_KINDS)} if name == "review" else {}))
+                  for name, summary in VERBS],
         "reads": [{"kind": "doctor", "name": "doctor", "argv": ["doctor", "--json"]}],
     }
 
