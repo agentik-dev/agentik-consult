@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "plugin", "lib"))
 from consult.table import TOOLS  # noqa: E402
 
 # c1-check R8: a row for each of the two tools whose checkers `check` runs
-IDS = ["python", "tool", "marketplace", "plugin"] + list(TOOLS)
+IDS = ["python", "tool", "marketplace", "plugin"] + list(TOOLS) + ["agentik-harness exec"]
 STUB = """#!/bin/sh
 case "$*" in
     "plugin marketplace list --json") printf '%s\\n' "$STUB_MARKETPLACES" ;;
@@ -86,11 +86,10 @@ class Row1Surface(Home):
             self.assertIn(verb, p.stdout)
         verbs = [ln.split()[0] for ln in p.stdout.splitlines() if ln.startswith("  ") and ln.split()]
         self.assertIn("check", verbs)  # c1-check
-        self.assertNotIn("review", verbs)
+        self.assertIn("review", verbs)  # c3-review
         for verb in ("doctor", "describe", "install-cli"):
             p = self.run_tool(verb, "--help")
             self.assertEqual(p.returncode, 0, verb)
-            self.assertNotIn("review", p.stdout)
 
 
 class Row2Describe(Home):
@@ -108,9 +107,9 @@ class Row2Describe(Home):
         self.assertEqual((got["tool"], got["version"], got["repo"], got["plugin"]),
                          ("consult", VERSION, "agentik-dev/agentik-consult", "consult@agentik"))
         self.assertLess(len(got["summary"]), 80)
-        self.assertEqual([n["name"] for n in got["needs"]], [n for n in IDS[4:]])  # c1-check R8
+        self.assertEqual([n["name"] for n in got["needs"]], list(TOOLS))  # c1-check R8
         self.assertEqual([v["name"] for v in got["verbs"]],
-                         ["check", "doctor", "describe", "install-cli"])
+                         ["check", "review", "doctor", "describe", "install-cli"])
         self.assertTrue(all(v["top"] is False for v in got["verbs"]))
         self.assertEqual(got["reads"], [{"kind": "doctor", "name": "doctor",
                                          "argv": ["doctor", "--json"]}])
@@ -138,7 +137,8 @@ class Row3Doctor(Home):
             self.assertEqual(set(c), {"name", "status", "detail", "remedy"})
         status = {c["name"]: c["status"] for c in got["checks"]}
         self.assertEqual(status, dict({"python": "ok", "tool": "warn", "marketplace": "ok",
-                                       "plugin": "ok"}, **{name: "warn" for name in TOOLS}))
+                                       "plugin": "ok", "agentik-harness exec": "warn"},
+                                      **{name: "warn" for name in TOOLS}))
         self.assertEqual(p.returncode, 0)
 
     def test_absent_from_the_lists_is_a_warn_with_the_remedy(self):
