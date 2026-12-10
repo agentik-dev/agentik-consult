@@ -24,13 +24,24 @@ from consult import cli, ledger, review, table  # noqa: E402  (test_c1_check put
 LED, DIR = table.LEDGER, table.LEDGER_FOLDER
 
 TOOL_STUB = """#!%s
-import json, os, sys
+import json, os, subprocess, sys
 spec = json.load(open(os.environ["CONSULT_STUB_SPEC"]))
 a = sys.argv[1:]
 log = os.environ.get("CONSULT_TOOL_LOG")
+
+
+def git(*args):
+    r = subprocess.run(["git", "-C", os.getcwd()] + list(args), stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, universal_newlines=True)
+    return r.stdout.split() if r.returncode == 0 else None
+
+
 if log:
+    rec = {"argv": a, "cwd": os.getcwd()}
+    if a[0] == "new":
+        rec.update(tracked=git("ls-files"), branch=git("rev-parse", "--abbrev-ref", "HEAD"))
     with open(log, "a") as fh:
-        fh.write(json.dumps({"argv": a, "cwd": os.getcwd()}) + "\\n")
+        fh.write(json.dumps(rec) + "\\n")
 if a[0] == "new":
     title = a[a.index("--title") + 1]
     led = a[a.index("--ledger") + 1]
@@ -321,6 +332,10 @@ class LedgerReply(LedgerBase):
         self.assertIn("proposal 1's options", r["detail"])
         r = self.bad(dict(GOOD, proposals=[{"title": "T"}]))
         self.assertIn("proposal 1", r["detail"])
+        # N5 of review 1, m15: an option with no label
+        r = self.bad(dict(GOOD, proposals=[DRYING, dict(MERGE, options=[
+            {"effect": "3.1 says it"}, MERGE["options"][1]])]))
+        self.assertIn("proposal 2's options", r["detail"])
 
     def test_ledger_reply_a_name_outside_the_rubric_is_unknown(self):
         finding = dict(GOOD["findings"][0], name="twice")
@@ -430,6 +445,33 @@ class Proposals(LedgerBase):
             page = fh.read()
         self.assertEqual(page.count("holds a line break"), 12, page)  # the table and the section
         self.assertIn("## Proposal 1: One colour log rm -rf ~\n", page)
+
+    def test_proposals_new_runs_in_a_committed_git_copy_of_every_ledger_file(self):
+        # N5 of review 1, m6 (no git in the copy) and m7 (a file left out of the copy)
+        top = self.repo(files=dict(FORMAT2, **{"PREFERENCES.md": "# Preferences\n"}))
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        news = self.tool_calls("new")
+        self.assertEqual(len(news), 2)
+        for c in news:
+            self.assertEqual(c["branch"], ["main"], c)
+            for rel in (LED, DIR + "/0001-painting.md", DIR + "/0003-codes.md",
+                        "OPEN-QUESTIONS.md", "PREFERENCES.md", "CLAUDE" + ".md"):
+                self.assertIn(rel, c["tracked"] or [], c)
+
+    def test_proposals_a_refusal_first_stops_no_later_proposal(self):
+        # N5 of review 1, m11: a run that stops at the first refusal
+        top = self.repo(files=FORMAT2)
+        self.spec(CLEAN_SPEC, **{"new-refuse": {"One colour log": REFUSAL}})
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        [r] = got["checks"]
+        self.assertEqual((r["proposals"], r["refused"]), (2, 1), r["detail"])
+        self.assertEqual(len(self.tool_calls("new")), 2)
+        with open(self.where(top, LED + ".proposals.txt")) as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("'Drying time'", lines[0])
 
     def test_proposals_with_no_ledger_tool_the_row_is_unknown_and_the_page_kept(self):
         top = self.repo(files=FORMAT2)
