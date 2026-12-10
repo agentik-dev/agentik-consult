@@ -260,16 +260,28 @@ def check_repo(repo, ctx):
     """The rows of these rules for one repository, `ctx` the run's Context; each file of a
     LOADED kind gains its counts (`bytes`, `tokens`) and `consult` among its checkers."""
     rows, commands, listed = [], {}, tails(repo)
+    # a file is counted and read once by its real path (N9): a name that links to a file
+    # already counted adds nothing to the totals, and R2 judges the file once, by the first
+    # of its names that is an AGENTS.md; the name that is no link is the one counted
+    names = {}
     for f in loaded(repo):
+        names.setdefault(os.path.realpath(f.path), []).append(f)
+    for same in names.values():
+        same.sort(key=lambda g: os.path.islink(g.path))
+    for f in loaded(repo):
+        same = names[os.path.realpath(f.path)]
+        if CHECKER not in f.read:
+            f.read.append(CHECKER)
+        if f is not same[0]:
+            continue
         data = read(f)
         if data is None:
             rows.append(row(repo, f, "unknown", "%s cannot be read, so it is not counted"
                             % f.shown))
             continue
         f.bytes, f.tokens = len(data), tokens(len(data))
-        if CHECKER not in f.read:
-            f.read.append(CHECKER)
-        rows += ceiling(repo, f, f.bytes)
+        judged = [g for g in same if g.rel.split("/")[-1] == AGENTS_MD]
+        rows += ceiling(repo, judged[0], f.bytes) if judged else []
         rows += stale(repo, f, data, ctx, commands, listed)
     return rows + verbs_rows(repo, ctx, commands)
 

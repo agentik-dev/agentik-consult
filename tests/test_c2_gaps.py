@@ -102,6 +102,21 @@ class Sizes(Base):
                       last)
         self.assertEqual(text.returncode, p.returncode)
 
+    def test_sizes_a_symlinked_agents_md_is_counted_once(self):
+        # N9: a file is counted once by its real path, and R2 judges it once
+        top = self.repo(files=dict(CLEAN, **{"CLAUDE.md": sized(3001)}))
+        before = self.run_tool("check", top).stdout.splitlines()[-1]
+        os.symlink("CLAUDE.md", os.path.join(top, "AGENTS.md"))
+        os.makedirs(os.path.join(top, "sub"))
+        os.symlink("../CLAUDE.md", os.path.join(top, "sub", "AGENTS.md"))
+        p, got = self.check_json(top)
+        self.assertEqual(consult(got, "fail"), [
+            ("fail", "AGENTS.md is 3,001 B, over 3,000 B by 1 B")])
+        after = self.run_tool("check", top).stdout.splitlines()[-1]
+        self.assertEqual(before.split("; ")[1], after.split("; ")[1])
+        self.assertIn("tokens in claude-md, skill, command)", after)
+        self.assertEqual(p.returncode, 1)
+
     def test_sizes_the_estimate_is_a_named_constant(self):
         self.assertEqual(gaps.BYTES_PER_TOKEN, 4)
         self.assertEqual([gaps.tokens(n) for n in (0, 1, 4, 5, 4001)], [0, 1, 1, 2, 1001])
