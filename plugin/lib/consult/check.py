@@ -240,6 +240,12 @@ def unread_row(folder, child, why):
             "checker": None, "file": child, "line": None, "command": None}
 
 
+def of_machine(r):
+    """n8: a row about this machine, not its repo. check_repo keeps it a warn, as `review` and
+    `ledger` take it; only check's run picks it out (review 1 B3)."""
+    return r["status"] == "warn" and bool(table.MACHINE_WARNING.search(r["detail"] or ""))
+
+
 def machine_rows(found):
     """n8: each line a checker gave about this machine, not a repo, once a run: a warn row of
     no repo, named `machine`, the first run that gave it its command."""
@@ -269,8 +275,8 @@ def run_check(t, paths, as_json, env, walls=None):
     machine = []
     for top, repo in zip(tops, repos):
         rows, files, ran = check_repo(top, env, walls, under, ctx, repo)
-        machine += [r for r in rows if r["status"] == "machine"]
-        rows = [r for r in rows if r["status"] != "machine"]
+        machine += [r for r in rows if of_machine(r)]
+        rows = [r for r in rows if not of_machine(r)]
         every += rows
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
                      "bytes": f.bytes, "tokens": f.tokens} for f in files]

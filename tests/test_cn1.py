@@ -118,6 +118,21 @@ class N8Machine(c1.Base):
         self.assertEqual(p.stdout.count(line), 1, p.stdout)
         self.assertLess(p.stdout.index(line), p.stdout.index(tops[0]))
 
+    def test_n8_check_repo_keeps_the_edit_gates_line_a_warn_for_review_and_ledger(self):
+        """review 1 B3: only `check`'s run shows the machine-level line; the rows `review` and
+        `ledger` take from check_repo keep the status warn, and their prompt line with it."""
+        from consult import review
+        warned = c1.RECORDED["render-lint warning"]
+        self.spec(c1.CLEAN_SPEC, **{"render-lint": warned, "render-check": dict(
+            c1.CLEAN_SPEC["render-check"], stderr=warned["stderr"])})
+        tops = [self.repo(name=n) for n in ("widgets", "gadgets")]
+        line = warned["stderr"].strip()
+        rows = [r for r in c1.check.check_repo(tops[0], self.env, {}, tops)[0]
+                if r["detail"] == line]
+        self.assertEqual([r["status"] for r in rows], ["warn", "warn"], rows)
+        for r in rows:
+            self.assertEqual(review.row_line(r), "- warn, %s: %s" % (r["checker"], line))
+
 
 class N11Spaced(c1.Base):
     def test_n11_the_spaced_form_with_neither_command_gives_the_hyphen_forms_note(self):
