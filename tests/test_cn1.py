@@ -163,10 +163,31 @@ class N12RecordsFolders(c1.Base):
         self.assertIn("inside the repo under review %s" % records, why)
 
 
+# review 1 B1: what uv says when the offline build cannot resolve its build requirements; its
+# cold-cache error never says "offline"
+OFFLINE_MISSES = ("not found in the cache", "network was disabled", "offline")
+
+
 class N1Wheel(unittest.TestCase):
     """n1: a wheel built from the tree, offline, imports the command and reports the version."""
 
     def test_n1_a_wheel_imports_the_command_at_the_real_version(self):
+        self.build_and_import({})
+
+    def test_n1_an_empty_uv_cache_skips_the_wheel_test(self):
+        """review 1 B1: in a temp HOME whose uv cache is empty the build backend cannot be
+        resolved offline; the wheel test skips, it never fails."""
+        if not shutil.which("uv"):
+            self.skipTest("no uv to build a wheel with")
+        tmp = tempfile.mkdtemp(prefix="consult-n1-cold-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cold = {"HOME": os.path.join(tmp, "home"), "UV_CACHE_DIR": os.path.join(tmp, "cache")}
+        os.makedirs(cold["HOME"])
+        os.makedirs(cold["UV_CACHE_DIR"])
+        with self.assertRaises(unittest.SkipTest):
+            self.build_and_import(cold)
+
+    def build_and_import(self, more):
         uv = shutil.which("uv")
         if not uv:
             self.skipTest("no uv to build a wheel with")
@@ -182,8 +203,8 @@ class N1Wheel(unittest.TestCase):
         p = subprocess.run([uv, "build", "--wheel", "--offline", "--out-dir", out, src],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, timeout=100,
-                           env=dict(os.environ, UV_NO_PROGRESS="1"))
-        if p.returncode != 0 and "offline" in p.stderr:
+                           env=dict(os.environ, UV_NO_PROGRESS="1", **more))
+        if p.returncode != 0 and any(said in p.stderr for said in OFFLINE_MISSES):
             self.skipTest("the build backend is not in uv's cache: " + p.stderr[-200:])
         self.assertEqual(p.returncode, 0, p.stderr)
         wheel = [f for f in os.listdir(out) if f.endswith(".whl")]
