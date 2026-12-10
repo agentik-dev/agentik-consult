@@ -411,9 +411,9 @@ class Proposals(LedgerBase):
         news = self.tool_calls("new")
         self.assertEqual(len(news), 2)
         self.assertNotEqual(news[0]["cwd"], news[1]["cwd"])
-        out = os.path.realpath(self.out) + os.sep
+        # n20: the copies are outside the output folder, so check's own run at the top is left out
         lints = [c for c in self.tool_calls("render") if "--lint" in c["argv"]
-                 and os.path.realpath(c["cwd"]).startswith(out)]
+                 and os.path.realpath(c["cwd"]) != top]
         self.assertEqual([c["cwd"] for c in lints], [c["cwd"] for c in news])
         for n, title in ((1, "One colour log"), (2, "Drying time")):
             other = "Drying time" if n == 1 else "One colour log"

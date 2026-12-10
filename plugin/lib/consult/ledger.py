@@ -346,30 +346,35 @@ def copy_in(top, rel, copy):
     return True
 
 
-def temp_copy(top, out, env):
-    """A new git repo under the output folder, on branch main, holding the ledger's files and
-    the CLAUDE.md beside it as they stand, committed once, with no symlink in it; raises Link
-    where one is met among the ledger's files, else Copy on a failure."""
-    copy = tempfile.mkdtemp(prefix=".ledger-", dir=out)
-    taken = []
+def temp_copy(top, env, tops):
+    """A new git repo in the process's temp folder, outside the output folder and every repo
+    under review, on branch main, holding the ledger's files and the CLAUDE.md beside it as
+    they stand, committed once, with no symlink in it; raises Link where one is met among the
+    ledger's files, else Copy on a failure. It is removed in a `finally` on every way out but
+    its return (n20)."""
+    copy = tempfile.mkdtemp(prefix=".ledger-")
+    made = False
     try:
-        for name in COPIED:
-            if copy_in(top, name, copy):
-                taken.append(name)
-    except Link:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise
-    except OSError as exc:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise Copy("the ledger's files could not be copied: %s" % exc)
-    try:
-        git(copy, env, "init", "-q", "-b", "main")
+        held = check.inside(copy, tops)
+        if held:
+            raise Copy("the temp folder %s is inside the repo under review %s" % (copy, held))
+        taken = []
+        try:
+            for name in COPIED:
+                if copy_in(top, name, copy):
+                    taken.append(name)
+        except OSError as exc:
+            raise Copy("the ledger's files could not be copied: %s" % exc)
+        # init then symbolic-ref, not `init -b`, which needs git 2.28 (n20)
+        git(copy, env, "init", "-q")
+        git(copy, env, "symbolic-ref", "HEAD", "refs/heads/main")
         git(copy, env, "add", "--", *taken)
         git(copy, env, "commit", "-q", "--no-verify", "-m", "the ledger as it stands")
-    except Copy:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise
-    return copy
+        made = True
+        return copy
+    finally:
+        if not made:
+            shutil.rmtree(copy, ignore_errors=True)
 
 
 def unified(rel, old, new):
@@ -434,7 +439,7 @@ def prove(proposals, top, ctx, folder):
             results.append(got)
             continue
         try:
-            copy = temp_copy(top, ctx["out"], ctx["env"])
+            copy = temp_copy(top, ctx["env"], ctx["tops"])
         except Link as exc:
             return results, link_why("the ledger's file", exc.rel, results), None
         except Copy as exc:

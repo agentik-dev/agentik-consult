@@ -87,3 +87,50 @@ class N21DryAudit(LedgerBase):
         self.assertIn("its audit gives no answer for this format-2 ledger: ", f["audit"]["state"])
         self.assertEqual([c["argv"][0] for c in self.tool_calls()], ["audit", "audit"])
         self.assertEqual(self.calls(), [])
+
+
+GIT_BEFORE_2_28 = """#!/bin/sh
+case " $* " in *" init "*" -b "*) echo "error: unknown switch \\`b'" >&2; exit 129;; esac
+exec /usr/bin/git "$@"
+"""
+
+
+class N20TempCopy(LedgerBase):
+    def test_n20_the_copy_needs_no_init_b_and_lives_outside_the_output_folder(self):
+        top = self.repo(files=FORMAT2)
+        self.stub("git", GIT_BEFORE_2_28)
+        stale = os.path.join(self.out, ".ledger-k3j9x0")
+        os.makedirs(stale)
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 0, got)
+        news = self.tool_calls("new")
+        self.assertEqual(len(news), 2)
+        out = os.path.realpath(self.out) + os.sep
+        for c in news:
+            self.assertFalse(os.path.realpath(c["cwd"]).startswith(out), c["cwd"])
+            self.assertEqual(c["branch"], ["main"])
+            self.assertFalse(os.path.exists(c["cwd"]))
+        self.assertTrue(os.path.isdir(stale))
+        self.assertEqual(got["stale"], [stale])
+        self.assertIn(stale, p.stderr)
+        p = self.run_tool("review", "--yes", "--out", self.out, os.path.join(top, LED))
+        self.assertIn(stale, p.stderr)
+        self.assertTrue(os.path.isdir(stale))
+
+    def test_n20_a_failure_in_the_copy_removes_it(self):
+        top = self.repo(files=FORMAT2)
+        self.stub("git", "#!/bin/sh\nexit 1\n")
+        made = []
+        real = ledger.tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(real(**kw))
+            return made[-1]
+        ledger.tempfile.mkdtemp = mkdtemp
+        try:
+            with self.assertRaises(ledger.Copy):
+                ledger.temp_copy(top, self.env, [top])
+        finally:
+            ledger.tempfile.mkdtemp = real
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]))

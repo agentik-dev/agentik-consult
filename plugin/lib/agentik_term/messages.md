@@ -34,4 +34,5 @@ This catalogue is the tool's own, not a vendored copy: scripts/sync wrote it onc
 - `review.out`: output folder: {path}
 - `review.none`: no file of the kinds review reads (claude-md, agents-md, skill, agent, a format-2 ledger); nothing was run
 - `review.ledger_left_no_folder`: {path} says format 2 but has no {folder}/ folder, so it is left out
+- `review.stale_copy`: {path}: a ledger's temp copy an earlier run left in the output folder; review does not remove it
 - `review.ledger_left`: {path}: a format-{format} ledger, left out: review reads a format-2 one; `{migrate}` shows the move

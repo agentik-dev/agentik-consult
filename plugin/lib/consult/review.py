@@ -435,6 +435,17 @@ def refuse_inside(path, tops, records=()):
                                              % (top, folder)})
 
 
+def stale_copies(folder):
+    """The `.ledger-*` folders an older run left in the output folder, named and never removed:
+    a ledger's temp copy lived there before n20."""
+    try:
+        found = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted(os.path.join(folder, n) for n in found
+                  if n.startswith(".ledger-") and os.path.isdir(os.path.join(folder, n)))
+
+
 def refuse_outputs(folder, files, names, tops, records=()):
     """B1 of review 2: each file's own output folder, checked before any run, so an --out that
     holds a top or a records folder at a repo's subfolder is refused too."""
@@ -612,7 +623,7 @@ def shown_command(exe):
                                                          "<prompt>"))
 
 
-def dry_run(t, files, as_json, out, exe, env, tops, left=()):
+def dry_run(t, files, as_json, out, exe, env, tops, left=(), stale=()):
     """R4's dry run: per file the kind, the rubric, the prompt's size and the command, and for a
     ledger the audit's command and whether its audit answers for the ledger's format (c4 R8,
     n21); it starts no checker and no harness, and of the tools only the ledger tool's audit,
@@ -643,6 +654,8 @@ def dry_run(t, files, as_json, out, exe, env, tops, left=()):
                    "files": plan, "out": out}
         if left:
             payload["left_out"] = list(left)
+        if stale:
+            payload["stale"] = list(stale)
         t.json(payload)
         return 0
     for p in plan:
@@ -690,12 +703,15 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
             continue
         t.line("review.ledger_left", err=True, path=os.path.join(gone["repo"], gone["file"]),
                format=gone["format"], migrate=MIGRATE)
+    stale = stale_copies(folder)
+    for path in stale:
+        t.line("review.stale_copy", err=True, path=path)
     if not files:
         t.line("review.none")
         return 0
     if dry:
         return dry_run(t, files, as_json, folder, shutil.which(HARNESS, path=env.get("PATH")),
-                       env, tops, left)
+                       env, tops, left, stale)
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
@@ -721,10 +737,10 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
             every.append(got)
             break
         every.append(got)
-    return report(t, every, as_json, folder, left)
+    return report(t, every, as_json, folder, left, stale)
 
 
-def report(t, every, as_json, folder, left=()):
+def report(t, every, as_json, folder, left=(), stale=()):
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:
@@ -735,6 +751,8 @@ def report(t, every, as_json, folder, left=()):
             payload["unknown"] = statuses.count("unknown")
         if left:
             payload["left_out"] = list(left)
+        if stale:
+            payload["stale"] = list(stale)
         t.json(payload)
         return code
     t.table([(r["status"], [r["name"], check.cut(r["detail"])],
