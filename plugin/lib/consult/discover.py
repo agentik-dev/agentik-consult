@@ -67,22 +67,20 @@ def is_checkout(folder):
 
 
 def cannot_read(folder):
-    """Whether `folder` is a folder in which `.git` cannot be looked for (packet c2-gaps R6)."""
-    if not os.path.isdir(folder):
-        return False
-    try:
-        os.stat(os.path.join(folder, ".git"))
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return False
+    """Whether `folder` is a folder `os.access` cannot read or list (packet c2-gaps R6, B2)."""
+    return os.path.isdir(folder) and not os.access(folder, os.R_OK | os.X_OK)
+
+
+# why a child of a folder of checkouts is not checked (c2-gaps R6, B2): (the cause, the remedy)
+UNREADABLE = ("{child} cannot be read", "check its permissions")
+NOT_A_CHECKOUT = ("{child}: git does not read it as a checkout", "run git -C {child} status")
 
 
 def repos_of(paths, env, unread=None):
     """The tops PATHs name, each once, in the order first named (R1); raises Refused on a PATH
-    that answers none. A child of a folder of checkouts that cannot be read goes to `unread`
-    as (the folder, the child) where a list is given (c2-gaps R6, n10)."""
+    that answers none. A child of a folder of checkouts that is not checked goes to `unread`
+    as (the folder, the child, (the cause, the remedy)) where a list is given (c2-gaps R6, n10);
+    a folder with no readable checkout is refused, whatever its other children."""
     unread = [] if unread is None else unread
     tops = []
     for path in paths:
@@ -104,12 +102,17 @@ def repos_of(paths, env, unread=None):
                 child = os.path.join(here, name)
                 if is_checkout(child):
                     top = top_of(child, env)
-                    (found if top else locked).append(top or child)
+                    if top:
+                        found.append(top)
+                    else:
+                        locked.append((child, UNREADABLE if cannot_read(child)
+                                       else NOT_A_CHECKOUT))
                 elif cannot_read(child):
-                    locked.append(child)
-            if not found and not locked:
+                    locked.append((child, UNREADABLE))
+            if not found:
                 raise Refused(path)
-            unread += [(here, child) for child in locked if (here, child) not in unread]
+            unread += [(here, child, why) for child, why in locked
+                       if (here, child, why) not in unread]
         else:
             raise Refused(path)
         tops += [t for t in found if t not in tops]

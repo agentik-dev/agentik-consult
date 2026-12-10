@@ -226,12 +226,14 @@ def cut(detail):
     return "%s \u2026(%d more)" % (detail[:DETAIL_CUT], len(detail) - DETAIL_CUT)
 
 
-def unread_row(folder, child):
-    """The row of a child of a folder of checkouts that cannot be read (c2-gaps R6, n10)."""
+def unread_row(folder, child, why):
+    """The row of a child of a folder of checkouts that is not checked (c2-gaps R6, n10, B2):
+    `why` is discover's (the cause, the remedy)."""
+    cause, remedy = why
     return {"name": "checkout %s" % child, "status": "unknown",
-            "detail": "%s cannot be read, so it is not checked" % child,
-            "remedy": "check its permissions", "repo": folder, "kind": None, "checker": None,
-            "file": child, "line": None, "command": None}
+            "detail": "%s, so it is not checked" % cause.format(child=child),
+            "remedy": remedy.format(child=child), "repo": folder, "kind": None,
+            "checker": None, "file": child, "line": None, "command": None}
 
 
 def run_check(t, paths, as_json, env, walls=None):
@@ -250,9 +252,13 @@ def run_check(t, paths, as_json, env, walls=None):
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
                      "bytes": f.bytes, "tokens": f.tokens} for f in files]
         reports.append((top, rows, counting(top, files, ran, rows)))
-    for folder, child in unread:
-        every.append(unread_row(folder, child))
-        reports.append((folder, [every[-1]], None))
+    held = {}  # one report a folder, however many of its children are not checked (N8)
+    for folder, child, why in unread:
+        every.append(unread_row(folder, child, why))
+        if folder not in held:
+            held[folder] = []
+            reports.append((folder, held[folder], None))
+        held[folder].append(every[-1])
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:

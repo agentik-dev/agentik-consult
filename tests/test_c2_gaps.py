@@ -300,3 +300,47 @@ class Riders(Base):
         text = self.run_tool("check", shelf)
         self.assertEqual(text.returncode, 3)
         self.assertIn("fix: check its permissions", text.stdout)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode 000 folder")
+    def test_riders_a_folder_with_no_checkout_and_a_locked_child_is_refused(self):
+        # B1: the unknown row is only for a folder of checkouts
+        plain = os.path.join(self.tmp, "plain")
+        write(plain, {"notes.txt": "x\n"})
+        locked = os.path.join(plain, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        p = self.run_tool("check", plain)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("holds no checkout", p.stderr)
+
+    def test_riders_a_stale_gitdir_child_is_named_as_git_s_misread(self):
+        # B2: a readable child whose .git git does not answer for is named truly
+        shelf = os.path.join(self.tmp, "shelf")
+        os.makedirs(shelf)
+        self.repo("alpha", where=shelf)
+        old = os.path.join(shelf, "old")
+        write(old, {".git": "gitdir: /nonexistent/worktrees/old\n", "a.md": "x\n"})
+        p, got = self.check_json(shelf)
+        unknown = [(r["file"], r["detail"], r["remedy"]) for r in got["checks"]
+                   if r["status"] == "unknown"]
+        self.assertEqual(unknown, [(old, "%s: git does not read it as a checkout, so it is not "
+                                    "checked" % old, "run git -C %s status" % old)])
+        self.assertEqual(p.returncode, 3)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode 000 folder")
+    def test_riders_two_locked_children_print_the_folder_once(self):
+        # N8: the folder's header once, however many children are unreadable
+        shelf = os.path.join(self.tmp, "shelf")
+        os.makedirs(shelf)
+        self.repo("alpha", where=shelf)
+        for name in ("locked1", "locked2"):
+            locked = os.path.join(shelf, name)
+            os.makedirs(locked)
+            os.chmod(locked, 0)
+            self.addCleanup(os.chmod, locked, 0o755)
+        text = self.run_tool("check", shelf)
+        self.assertEqual(text.returncode, 3)
+        self.assertEqual([ln.strip() for ln in text.stdout.splitlines()].count(shelf), 1,
+                         text.stdout)
+        self.assertEqual(text.stdout.count("fix: check its permissions"), 2)
