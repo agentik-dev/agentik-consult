@@ -134,3 +134,30 @@ class N20TempCopy(LedgerBase):
             ledger.tempfile.mkdtemp = real
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]))
+
+
+class N13Hash(ReviewBase):
+    def test_n13_a_write_to_an_ignored_file_or_gits_own_files_is_seen(self):
+        files = dict(FOUR, **{".gitignore": "secret.txt\n", "secret.txt": "old\n"})
+        for n, target in enumerate(("secret.txt", ".git/refs/heads/side", ".git/HEAD",
+                                    ".git/index", ".git/hooks/pre-commit")):
+            top = self.repo("widgets%d" % n, files=files)
+            self.git(top, "add", "-A")
+            self.harness(stdout=answer(fenced(GOOD)), write=os.path.join(top, target))
+            p, got = self.review_json("--yes", "--out", os.path.join(self.tmp, "out%d" % n),
+                                      os.path.join(top, "CLAUDE.md"))
+            self.assertEqual(p.returncode, 1, (target, got))
+            [r] = got["checks"]
+            self.assertEqual(r["status"], "fail", target)
+            self.assertIn(target, r["changed"])
+
+    def test_n13_a_quiet_run_still_changes_nothing_it_hashes(self):
+        top = self.repo(files=dict(FOUR, **{".gitignore": "secret.txt\n", "secret.txt": "x\n"}))
+        self.git(top, "add", "-A")
+        before = review.snapshot(top, self.env)
+        self.assertIn("secret.txt", before)
+        self.assertIn(".git/index", before)
+        self.assertIn(".git/HEAD", before)
+        p, _ = self.review_json("--yes", "--out", self.out, os.path.join(top, "CLAUDE.md"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(review.snapshot(top, self.env), before)

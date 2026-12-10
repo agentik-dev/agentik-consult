@@ -6,8 +6,9 @@ Each file of the four kinds review reads gets one prompt: its rubric (a file und
 read at run time), the file's path and kind, `check`'s rows for it, and its text whole. The
 prompt runs as `agentik-harness exec --json`, by its absolute path, in a new empty folder under
 the output folder, through check's bounded runner; review passes no lane, host or model, so the
-harness's own defaults choose. Every file git lists in every repo under review is hashed before
-and after each file's run, and a change is a fail row that stops the run. What review writes goes to an output folder
+harness's own defaults choose. Every file git lists or ignores in every repo under review, and
+git's HEAD, index, refs, packed-refs, config and hooks, is hashed before and after each file's
+run, and a change is a fail row that stops the run. What review writes goes to an output folder
 outside every repo under review.
 """
 
@@ -252,24 +253,59 @@ def read_findings(items, allowed):
 
 # --- the repo, read-only (R7) ------------------------------------------------------------------
 
+def sum_of(path):
+    """The sum of the file at `path`, or a word for what stands there instead."""
+    try:
+        if os.path.islink(path):
+            return "link " + os.readlink(path)
+        if os.path.isfile(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 16), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        return "not a file" if os.path.lexists(path) else "absent"
+    except OSError as exc:
+        return "unreadable %s" % (exc.strerror or exc)
+
+
+def ignored(top, env):
+    """The files git ignores in `top`, each listed, relative to it."""
+    code, out = discover.git(top, env, "ls-files", "-z", "-o", "-i", "--exclude-standard")
+    return [name for name in out.split("\0") if name] if code == 0 else []
+
+
+def git_own(top, env):
+    """{name: path} of git's own files whose change during a run matters (n13): HEAD and the
+    index of `top`'s git folder, and of its common folder packed-refs, config and every file
+    under refs/ and hooks/; a name is from `top` where the file is under it, else whole."""
+    code, out = discover.git(top, env, "rev-parse", "--git-dir", "--git-common-dir")
+    dirs = [d for d in out.splitlines() if d] if code == 0 else []
+    if len(dirs) != 2:
+        return {}
+    real = os.path.realpath(top)
+    own, common = (os.path.realpath(os.path.join(real, d)) for d in dirs)
+    paths = [os.path.join(own, "HEAD"), os.path.join(own, "index"),
+             os.path.join(common, "packed-refs"), os.path.join(common, "config")]
+    for sub in ("refs", "hooks"):
+        for here, folders, names in os.walk(os.path.join(common, sub)):
+            folders.sort()
+            paths += [os.path.join(here, n) for n in sorted(names)]
+    found = {}
+    for path in paths:
+        rel = os.path.relpath(path, real).replace(os.sep, "/")
+        found[path if rel == ".." or rel.startswith("../") else rel] = path
+    return found
+
+
 def snapshot(top, env):
-    """{path: its sum} of every file git lists in `top`."""
+    """{path: its sum} of every file git lists in `top`, every file it ignores, and git's own
+    files a write to which matters (n13)."""
     sums = {}
-    for rel in discover.listed(top, env) or []:
-        path = os.path.join(top, rel)
-        try:
-            if os.path.islink(path):
-                sums[rel] = "link " + os.readlink(path)
-            elif os.path.isfile(path):
-                h = hashlib.sha256()
-                with open(path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(1 << 16), b""):
-                        h.update(chunk)
-                sums[rel] = h.hexdigest()
-            else:
-                sums[rel] = "not a file"
-        except OSError as exc:
-            sums[rel] = "unreadable %s" % (exc.strerror or exc)
+    for rel in sorted(set(discover.listed(top, env) or []) | set(ignored(top, env))):
+        sums[rel] = sum_of(os.path.join(top, rel))
+    for name, path in git_own(top, env).items():
+        sums[name] = sum_of(path)
     return sums
 
 
