@@ -6,8 +6,9 @@ Each file of the four kinds review reads gets one prompt: its rubric (a file und
 read at run time), the file's path and kind, `check`'s rows for it, and its text whole. The
 prompt runs as `agentik-harness exec --json`, by its absolute path, in a new empty folder under
 the output folder, through check's bounded runner; review passes no lane, host or model, so the
-harness's own defaults choose. Every file git lists in every repo under review is hashed before
-and after each file's run, and a change is a fail row that stops the run. What review writes goes to an output folder
+harness's own defaults choose. Every file git lists or ignores in every repo under review, and
+git's HEAD, index, refs, packed-refs, config and hooks, is hashed before and after each file's
+run, and a change is a fail row that stops the run. What review writes goes to an output folder
 outside every repo under review.
 """
 
@@ -18,6 +19,9 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 
 from agentik_term import term
@@ -46,6 +50,10 @@ MEASURE_WALL = 60
 MOST = 10
 # the bytes of a reply review reads (N9): a longer one is an unknown row, its first MiB kept
 REPLY_BYTES = 1 << 20
+# the prompt is one command word: room is left beside it, and Linux holds one word to 128 KiB (n15);
+# the margin, 4 KiB, is consult's own bound, no other tool's figure
+WORD_MARGIN = 1 << 12
+LINUX_WORD = 1 << 17
 # a rubric's name line, in its `## The names` section: `- **name**: meaning`
 NAME_LINE = re.compile(r"^- \*\*([^*]+)\*\*: ")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([A-Za-z]*)[ \t]*$", re.M)
@@ -117,6 +125,59 @@ def build_prompt(rubric_text, shown, kind, rows, text):
 
 def harness_argv(exe, cwd, prompt):
     return [exe, "exec", "--json", "--label", LABEL, "--cwd", cwd, "--", prompt]
+
+
+def word_room(argv, env):
+    """The bytes one more command word can hold beside `argv` and `env` here: the system's
+    ARG_MAX less each word with its end byte and pointer, and a margin; on Linux at most its
+    one-word bound less the end byte (n15)."""
+    try:
+        most = os.sysconf("SC_ARG_MAX")
+    except (AttributeError, ValueError, OSError):
+        most = 1 << 18
+    words = [w.encode("utf-8", "surrogateescape") for w in argv]
+    words += [("%s=%s" % kv).encode("utf-8", "surrogateescape") for kv in env.items()]
+    room = most - sum(len(w) + 1 + 8 for w in words) - 8 - 1 - 8 - WORD_MARGIN
+    if sys.platform.startswith("linux"):
+        room = min(room, LINUX_WORD - 1)
+    return max(room, 0)
+
+
+def end_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def run_harness(argv, cwd, env, wall, cap):
+    """check.bounded's run, in its own process group, and that group ended at the harness's exit
+    too, before the after-hash, so a child it left behind in the group writes nothing later
+    (n14). A child that leaves the group is out of reach and is not ended."""
+    child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+    try:
+        out, err = child.communicate(timeout=wall)
+    except subprocess.TimeoutExpired:
+        end_group(child.pid)
+        try:
+            child.communicate(timeout=check.REAP)
+        except subprocess.TimeoutExpired:
+            for pipe in (child.stdout, child.stderr):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            try:
+                child.wait(timeout=check.REAP)
+            except subprocess.TimeoutExpired:
+                pass
+        raise check.Timeout()
+    # the group keeps the leader's id while any member lives, so no other process holds it
+    end_group(child.pid)
+    decode = lambda b: b[:cap].decode("utf-8", errors="replace")  # noqa: E731
+    return child.returncode, decode(out), decode(err)
 
 
 # --- the reply ---------------------------------------------------------------------------------
@@ -252,24 +313,59 @@ def read_findings(items, allowed):
 
 # --- the repo, read-only (R7) ------------------------------------------------------------------
 
+def sum_of(path):
+    """The sum of the file at `path`, or a word for what stands there instead."""
+    try:
+        if os.path.islink(path):
+            return "link " + os.readlink(path)
+        if os.path.isfile(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 16), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        return "not a file" if os.path.lexists(path) else "absent"
+    except OSError as exc:
+        return "unreadable %s" % (exc.strerror or exc)
+
+
+def ignored(top, env):
+    """The files git ignores in `top`, each listed, relative to it."""
+    code, out = discover.git(top, env, "ls-files", "-z", "-o", "-i", "--exclude-standard")
+    return [name for name in out.split("\0") if name] if code == 0 else []
+
+
+def git_own(top, env):
+    """{name: path} of git's own files whose change during a run matters (n13): HEAD and the
+    index of `top`'s git folder, and of its common folder packed-refs, config and every file
+    under refs/ and hooks/; a name is from `top` where the file is under it, else whole."""
+    code, out = discover.git(top, env, "rev-parse", "--git-dir", "--git-common-dir")
+    dirs = [d for d in out.splitlines() if d] if code == 0 else []
+    if len(dirs) != 2:
+        return {}
+    real = os.path.realpath(top)
+    own, common = (os.path.realpath(os.path.join(real, d)) for d in dirs)
+    paths = [os.path.join(own, "HEAD"), os.path.join(own, "index"),
+             os.path.join(common, "packed-refs"), os.path.join(common, "config")]
+    for sub in ("refs", "hooks"):
+        for here, folders, names in os.walk(os.path.join(common, sub)):
+            folders.sort()
+            paths += [os.path.join(here, n) for n in sorted(names)]
+    found = {}
+    for path in paths:
+        rel = os.path.relpath(path, real).replace(os.sep, "/")
+        found[path if rel == ".." or rel.startswith("../") else rel] = path
+    return found
+
+
 def snapshot(top, env):
-    """{path: its sum} of every file git lists in `top`."""
+    """{path: its sum} of every file git lists in `top`, every file it ignores, and git's own
+    files a write to which matters (n13)."""
     sums = {}
-    for rel in discover.listed(top, env) or []:
-        path = os.path.join(top, rel)
-        try:
-            if os.path.islink(path):
-                sums[rel] = "link " + os.readlink(path)
-            elif os.path.isfile(path):
-                h = hashlib.sha256()
-                with open(path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(1 << 16), b""):
-                        h.update(chunk)
-                sums[rel] = h.hexdigest()
-            else:
-                sums[rel] = "not a file"
-        except OSError as exc:
-            sums[rel] = "unreadable %s" % (exc.strerror or exc)
+    for rel in sorted(set(discover.listed(top, env) or []) | set(ignored(top, env))):
+        sums[rel] = sum_of(os.path.join(top, rel))
+    for name, path in git_own(top, env).items():
+        sums[name] = sum_of(path)
     return sums
 
 
@@ -318,6 +414,30 @@ def ledger_target(top, rel, path):
     return LEDGER
 
 
+def ledger_folder(here, path, env):
+    """Raises Usage where the folder `here` is a ledger's records folder or one under it: it is
+    part of the ledger as a file under it is, so its PATH names the ledger's file (n19). Decided
+    by file identity, never by the path's text: a spelling in another letter case on a
+    case-insensitive volume is that folder."""
+    top = discover.top_of(here, env)
+    if not top or not os.path.isfile(os.path.join(top, table.LEDGER)):
+        return
+    folder = check.identity(os.path.join(top, table.LEDGER_FOLDER))
+    stop = check.identity(top)
+    if not folder or not stop:
+        return
+    at = os.path.realpath(here)
+    while True:
+        seen = check.identity(at)
+        if seen == folder:
+            raise Usage("usage.review_ledger_part", {"path": path,
+                                                      "ledger": os.path.join(top, table.LEDGER)})
+        up = os.path.dirname(at)
+        if seen == stop or up == at:
+            return
+        at = up
+
+
 def targets(paths, env, left=None):
     """[(top, rel, kind)] the PATHs name, each once; raises Usage. Each PATH is taken by its real
     path, so a file's repo is the one its real path is in, and `rel` is from that repo's top. A
@@ -340,6 +460,7 @@ def targets(paths, env, left=None):
                 raise Usage("usage.review_kind", {"path": path, "kind": kind or "none"})
             items = [(top, rel, kind)]
         else:
+            ledger_folder(here, path, env)
             try:
                 tops = discover.repos_of([here], env)
             except discover.Refused:
@@ -420,6 +541,17 @@ def refuse_inside(path, tops, records=()):
         if holder(path, [folder]):
             raise Usage("usage.review_out", {"path": path, "repo": "%s (its records folder %s)"
                                              % (top, folder)})
+
+
+def stale_copies(folder):
+    """The `.ledger-*` folders an older run left in the output folder, named and never removed:
+    a ledger's temp copy lived there before n20."""
+    try:
+        found = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted(os.path.join(folder, n) for n in found
+                  if n.startswith(".ledger-") and os.path.isdir(os.path.join(folder, n)))
 
 
 def refuse_outputs(folder, files, names, tops, records=()):
@@ -524,13 +656,20 @@ def ask(top, rel, kind, prompt_of, base, ctx):
                         "under review %s, so it is not run" % (HARNESS, exe, held),
                         remedy="put an installed %s ahead of the repo's folder on PATH" % HARNESS), None
     prompt = prompt_of()
+    env = check.child_env(ctx["env"])
+    size = len(prompt.encode("utf-8", "surrogateescape"))
+    room = word_room(harness_argv(exe, os.path.join(ctx["out"], ".harness-xxxxxxxx"), ""), env)
+    if size > room:
+        return file_row(top, rel, kind, "unknown", "the prompt is %s B, over the %s B one command "
+                        "word can hold here, and %s exec takes its prompt only as a command word, "
+                        "not on stdin or from a file, so it was not started"
+                        % (gaps.figure(size), gaps.figure(room), HARNESS)), None
     # under the output folder, which out_dir proves outside every repo, never the process's TMPDIR
     cwd = tempfile.mkdtemp(prefix=".harness-", dir=ctx["out"])
     try:
         argv = harness_argv(exe, cwd, prompt)
         try:
-            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
-                                           cap=REPLY_BYTES + 1)
+            code, out, err = run_harness(argv, cwd, env, ctx["wall"], REPLY_BYTES + 1)
         except check.Timeout:
             return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
                             % (HARNESS, ctx["wall"])), None
@@ -599,21 +738,22 @@ def shown_command(exe):
                                                          "<prompt>"))
 
 
-def dry_run(t, files, as_json, out, exe, env, tops, left=()):
+def dry_run(t, files, as_json, out, exe, env, tops, left=(), stale=()):
     """R4's dry run: per file the kind, the rubric, the prompt's size and the command, and for a
-    ledger the audit's command and whether the ledger tool is found to answer it (c4 R8); it
-    starts no checker, no tool and no harness, so the prompt is measured without check's rows."""
+    ledger the audit's command and whether its audit answers for the ledger's format (c4 R8,
+    n21); it starts no checker and no harness, and of the tools only the ledger tool's audit,
+    which writes nothing, so the prompt is measured without check's rows."""
     from . import ledger
     plan = []
     exe = os.path.abspath(exe) if exe else None
     for top, rel, kind in files:
         rubric_path, rubric_text = rubric(kind)
         if kind == LEDGER:
-            size, command, state = ledger.dry_facts(top, rel, env, tops)
+            size, command, state, answers = ledger.dry_facts(top, rel, env, tops)
             plan.append({"repo": top, "file": rel, "kind": kind,
                          "rubric": os.path.basename(rubric_path), "bytes": size,
                          "tokens": gaps.tokens(size), "command": shown_command(exe),
-                         "audit": {"command": command, "state": state}})
+                         "audit": {"command": command, "state": state, "answers": answers}})
             continue
         try:
             with open(os.path.join(top, rel), "rb") as fh:
@@ -629,6 +769,8 @@ def dry_run(t, files, as_json, out, exe, env, tops, left=()):
                    "files": plan, "out": out}
         if left:
             payload["left_out"] = list(left)
+        if stale:
+            payload["stale"] = list(stale)
         t.json(payload)
         return 0
     for p in plan:
@@ -676,12 +818,15 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
             continue
         t.line("review.ledger_left", err=True, path=os.path.join(gone["repo"], gone["file"]),
                format=gone["format"], migrate=MIGRATE)
+    stale = stale_copies(folder)
+    for path in stale:
+        t.line("review.stale_copy", err=True, path=path)
     if not files:
         t.line("review.none")
         return 0
     if dry:
         return dry_run(t, files, as_json, folder, shutil.which(HARNESS, path=env.get("PATH")),
-                       env, tops, left)
+                       env, tops, left, stale)
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
@@ -707,10 +852,10 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
             every.append(got)
             break
         every.append(got)
-    return report(t, every, as_json, folder, left)
+    return report(t, every, as_json, folder, left, stale)
 
 
-def report(t, every, as_json, folder, left=()):
+def report(t, every, as_json, folder, left=(), stale=()):
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:
@@ -721,6 +866,8 @@ def report(t, every, as_json, folder, left=()):
             payload["unknown"] = statuses.count("unknown")
         if left:
             payload["left_out"] = list(left)
+        if stale:
+            payload["stale"] = list(stale)
         t.json(payload)
         return code
     t.table([(r["status"], [r["name"], check.cut(r["detail"])],

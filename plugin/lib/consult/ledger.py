@@ -41,6 +41,9 @@ REFUSED = "refused"
 QUESTION = re.compile(r"## \d+\. ")
 HEADING = re.compile(r"^## ", re.M)
 ANSWER = "**Your answer:**"
+CUT = "the audit's output was cut at its 1 MiB bound"
+# a statement id `retires` takes: A.B, which may end ` (unbuilt)` (`new --help`)
+RETIRED = re.compile(r"\d+\.\d+( \(unbuilt\))?\Z")
 # git for the temp copy: no program the configuration names, no hook, no signing
 GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
        "-c", "commit.gpgsign=false", "-c", "user.name=agentik-consult",
@@ -101,21 +104,25 @@ def audit_argv(exe, path):
 
 
 def run_audit(path, top, env, tops):
-    """(audit's stdout, None) where it answers, else (None, its one line `audit: <sentence>`).
-    Its JSON is passed on as text, never parsed, so a format-2 audit reaches the model as it is."""
+    """(audit's stdout, None, whether it was cut at the runner's bound) where it answers, else
+    (None, its one line `audit: <sentence>`, False). Its JSON is passed on as text, never
+    parsed, so a format-2 audit reaches the model as it is; a cut is said, never silent (n15)."""
     exe, why = tool(env, tops)
     if not exe:
-        return None, "audit: " + why
+        return None, "audit: " + why, False
     try:
         code, out, err = check.bounded(audit_argv(exe, path), top, check.child_env(env),
-                                       table.WALL)
+                                       table.WALL, cap=check.OUT_BYTES + 1)
     except check.Timeout:
-        return None, "audit: no answer inside its wall of %d s" % table.WALL
+        return None, "audit: no answer inside its wall of %d s" % table.WALL, False
     except OSError as exc:
-        return None, "audit: could not start: %s" % (exc.strerror or exc)
+        return None, "audit: could not start: %s" % (exc.strerror or exc), False
     if code == 0 and out.strip():
-        return out, None
-    return None, "audit: " + sentence(code, out, err)
+        data = out.encode("utf-8", "surrogateescape")
+        if len(data) > check.OUT_BYTES:
+            return data[:check.OUT_BYTES].decode("utf-8", errors="ignore"), None, True
+        return out, None, False
+    return None, "audit: " + sentence(code, out, err), False
 
 
 def fenced(text):
@@ -124,7 +131,8 @@ def fenced(text):
     return fence + "\n" + body + fence
 
 
-def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audit_line=None):
+def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audit_line=None,
+                 audit_cut=False):
     """The one prompt of one ledger (R2): the rubric, the path, check's rows for the ledger's
     files (None in a dry run), audit's output as text or its one line, the open questions and
     the ledger whole."""
@@ -135,6 +143,8 @@ def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audi
     else:
         said = [review.row_line(r) for r in rows]
     audit = fenced(audit_out) if audit_out is not None else (audit_line or "audit: not run")
+    if audit_cut:
+        audit = "Its JSON is incomplete: %s.\n\n%s" % (CUT, audit)
     asked = fenced("\n".join(questions)) if questions else "None: no question is open."
     return "\n".join([rubric_text.rstrip("\n"), "", "## The ledger under review", "",
                       "Path: %s" % shown, "Kind: %s" % KIND, "",
@@ -173,7 +183,11 @@ def proposal(n, p):
         raise wrong("statements", "a list of texts")
     retires = p.get("retires")
     if isinstance(retires, str):
-        retires = [retires] if retires.strip() else []
+        # one text is split on commas and spaces, each part an id (n18)
+        retires = [part for chunk in retires.split(",")
+                   for part in re.split(r" (?!\(unbuilt\))", " ".join(chunk.split())) if part]
+        if not all(RETIRED.match(r) for r in retires):
+            raise wrong("retires", "a list of statement ids")
     if retires is not None and not texts(retires):
         raise wrong("retires", "a list of statement ids")
     return {"title": p["title"], "stands": p["stands"], "choice": p["choice"],
@@ -220,24 +234,28 @@ def one_line(text):
     return " ".join(text.split())
 
 
-def new_words(p):
-    """The words of `new` for proposal `p`, after the verb (R5)."""
-    words = ["--title", p["title"], "--stands", p["stands"], "--choice", p["choice"]]
-    for o in p["options"]:
-        words += ["--option", "%s: %s" % (o["label"], o["effect"])]
-    words += ["--recommend", p["recommend"]]
+def new_pairs(p):
+    """[(flag, value)] of `new` for proposal `p` (R5)."""
+    pairs = [("--title", p["title"]), ("--stands", p["stands"]), ("--choice", p["choice"])]
+    pairs += [("--option", "%s: %s" % (o["label"], o["effect"])) for o in p["options"]]
+    pairs.append(("--recommend", p["recommend"]))
     if p["area"]:
-        words += ["--area", p["area"]]
-    for s in p["statements"]:
-        words += ["--statement", s]
-    for r in p["retires"]:
-        words += ["--retires", r]
-    return words
+        pairs.append(("--area", p["area"]))
+    pairs += [("--statement", s) for s in p["statements"]]
+    pairs += [("--retires", r) for r in p["retires"]]
+    return pairs
+
+
+def new_words(p):
+    """The words of `new` for proposal `p`, after the verb, each `--flag=value`, so a value that
+    starts with `-` reaches `new` as the flag's value (R5, n17)."""
+    return ["%s=%s" % pair for pair in new_pairs(p)]
 
 
 def shown_new(p):
-    """The command a person runs at the repo's top, shell-quoted (R6)."""
-    return " ".join([SHOWN_TOOL, "new"] + [shlex.quote(w) for w in new_words(p)])
+    """The command a person runs at the repo's top, each value shell-quoted (R6, n17)."""
+    return " ".join([SHOWN_TOOL, "new"] + ["%s=%s" % (flag, shlex.quote(value))
+                                           for flag, value in new_pairs(p)])
 
 
 def files_of(folder):
@@ -336,30 +354,35 @@ def copy_in(top, rel, copy):
     return True
 
 
-def temp_copy(top, out, env):
-    """A new git repo under the output folder, on branch main, holding the ledger's files and
-    the CLAUDE.md beside it as they stand, committed once, with no symlink in it; raises Link
-    where one is met among the ledger's files, else Copy on a failure."""
-    copy = tempfile.mkdtemp(prefix=".ledger-", dir=out)
-    taken = []
+def temp_copy(top, env, tops):
+    """A new git repo in the process's temp folder, outside the output folder and every repo
+    under review, on branch main, holding the ledger's files and the CLAUDE.md beside it as
+    they stand, committed once, with no symlink in it; raises Link where one is met among the
+    ledger's files, else Copy on a failure. It is removed in a `finally` on every way out but
+    its return (n20)."""
+    copy = tempfile.mkdtemp(prefix=".ledger-")
+    made = False
     try:
-        for name in COPIED:
-            if copy_in(top, name, copy):
-                taken.append(name)
-    except Link:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise
-    except OSError as exc:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise Copy("the ledger's files could not be copied: %s" % exc)
-    try:
-        git(copy, env, "init", "-q", "-b", "main")
+        held = check.inside(copy, tops)
+        if held:
+            raise Copy("the temp folder %s is inside the repo under review %s" % (copy, held))
+        taken = []
+        try:
+            for name in COPIED:
+                if copy_in(top, name, copy):
+                    taken.append(name)
+        except OSError as exc:
+            raise Copy("the ledger's files could not be copied: %s" % exc)
+        # init then symbolic-ref, not `init -b`, which needs git 2.28 (n20)
+        git(copy, env, "init", "-q")
+        git(copy, env, "symbolic-ref", "HEAD", "refs/heads/main")
         git(copy, env, "add", "--", *taken)
         git(copy, env, "commit", "-q", "--no-verify", "-m", "the ledger as it stands")
-    except Copy:
-        shutil.rmtree(copy, ignore_errors=True)
-        raise
-    return copy
+        made = True
+        return copy
+    finally:
+        if not made:
+            shutil.rmtree(copy, ignore_errors=True)
 
 
 def unified(rel, old, new):
@@ -424,7 +447,7 @@ def prove(proposals, top, ctx, folder):
             results.append(got)
             continue
         try:
-            copy = temp_copy(top, ctx["out"], ctx["env"])
+            copy = temp_copy(top, ctx["env"], ctx["tops"])
         except Link as exc:
             return results, link_why("the ledger's file", exc.rel, results), None
         except Copy as exc:
@@ -462,13 +485,13 @@ def block(lines):
     return [fenced("\n".join(lines))] if lines else []
 
 
-def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt):
+def page(shown, rubric_path, findings, proposals, results, audit_line, why, txt, cut=False):
     cell = review.cell
     lines = ["# Review of %s" % shown, "", "| item | value |", "|---|---|",
              "| file | %s |" % cell(shown), "| kind | %s |" % KIND,
              "| rubric | %s |" % os.path.basename(rubric_path),
              "| audit | %s |" % (cell(audit_line) if audit_line else "answered; its JSON was in "
-                                  "the prompt"),
+                                  "the prompt" + ("; " + CUT if cut else "")),
              "| proposals | %d, %d refused |" % (len(proposals), sum(
                  r["verdict"] == REFUSED for r in results)),
              "| commands | %s |" % cell(txt)]
@@ -518,10 +541,13 @@ def review_ledger(top, rel, rows, ctx):
     audit = {}
 
     def prompt():
-        audit["out"], audit["line"] = run_audit(path, top, ctx["env"], ctx["tops"])
-        return build_prompt(rubric_text, rel, rows, text, questions, audit["out"], audit["line"])
+        audit["out"], audit["line"], audit["cut"] = run_audit(path, top, ctx["env"], ctx["tops"])
+        return build_prompt(rubric_text, rel, rows, text, questions, audit["out"], audit["line"],
+                            audit["cut"])
     failed, out = review.ask(top, rel, KIND, prompt, base, ctx)
     if failed:
+        if audit.get("cut"):
+            failed["detail"] = "%s; %s" % (failed["detail"], CUT)
         return failed
     raw = base + ".reply.txt"
     try:
@@ -543,10 +569,12 @@ def review_ledger(top, rel, rows, ctx):
                                    if r["verdict"] == "accepted"))
     out_page = base + ".review.md"
     review.write_text(out_page, page(rel, rubric_path, findings, proposals, results,
-                                     audit.get("line"), why, txt))
+                                     audit.get("line"), why, txt, audit.get("cut")))
     detail = "%s, %s, %d refused; %s" % (counted(found, "finding"),
                                          counted(len(proposals), "proposal"), len(refused),
                                          out_page)
+    if audit.get("cut"):
+        detail = "%s; %s" % (detail, CUT)
     more = {"findings": found, "proposals": len(proposals), "refused": len(refused),
             "output": out_page, "commands": txt}
     if why:
@@ -556,8 +584,9 @@ def review_ledger(top, rel, rows, ctx):
 
 
 def dry_facts(top, rel, env, tops):
-    """(the prompt's size without check's rows and audit's output, audit's command, whether the
-    ledger tool is found to answer it); it starts nothing (R8)."""
+    """(the prompt's size without check's rows and audit's output, audit's command, a sentence
+    on whether audit answers for this ledger's format, and whether it does). It runs `audit`,
+    which writes nothing, and starts nothing else (R8, n21)."""
     path = os.path.join(top, rel)
     _, rubric_text = review.rubric(KIND)
     questions = open_questions(read(os.path.join(top, QUESTIONS)) or "")
@@ -565,4 +594,10 @@ def dry_facts(top, rel, env, tops):
                             audit_line="audit: not run in this dry run").encode("utf-8"))
     exe, why = tool(env, tops)
     command = " ".join(shlex.quote(w) for w in audit_argv(exe or table.LEDGER_TOOL, path))
-    return size, command, "found on PATH" if exe else why
+    if not exe:
+        return size, command, why, False
+    out, line, _ = run_audit(path, top, env, tops)
+    if out is not None:
+        return size, command, "its audit answers for this format-2 ledger", True
+    return size, command, "its audit gives no answer for this format-2 ledger: %s" \
+        % line[len("audit: "):], False

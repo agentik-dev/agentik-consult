@@ -28,7 +28,10 @@ LED, DIR = table.LEDGER, table.LEDGER_FOLDER
 TOOL_STUB = """#!%s
 import json, os, subprocess, sys
 spec = json.load(open(os.environ["CONSULT_STUB_SPEC"]))
-a = sys.argv[1:]
+raw = sys.argv[1:]
+a = []
+for w in raw:  # `--flag=value` read as `--flag value`, as argparse reads it (n17)
+    a += w.split("=", 1) if w.startswith("--") and "=" in w else [w]
 log = os.environ.get("CONSULT_TOOL_LOG")
 
 
@@ -39,7 +42,7 @@ def git(*args):
 
 
 if log:
-    rec = {"argv": a, "cwd": os.getcwd()}
+    rec = {"argv": a, "raw": raw, "cwd": os.getcwd()}
     if a[0] == "new":
         rec.update(tracked=git("ls-files"), branch=git("rev-parse", "--abbrev-ref", "HEAD"))
     with open(log, "a") as fh:
@@ -275,15 +278,15 @@ class LedgerPrompt(LedgerBase):
             "## 4. Faster drying\n\n**Where things stand.** An hour.\n\n**The choice.** Should "
             "a widget dry faster?\n\n**Your answer:**\n"])
 
-    def test_ledger_prompt_dry_run_prints_the_audits_command_and_starts_nothing(self):
+    def test_ledger_prompt_dry_run_prints_the_audits_command_and_starts_only_audit(self):
         top = self.repo(files=FORMAT2)
         p = self.run_tool("review", "--dry-run", os.path.join(top, LED))
         self.assertEqual(p.returncode, 0, p.stderr)
         led, tool = re.escape(LED), re.escape(table.LEDGER_TOOL)
         self.assertRegex(p.stdout, led + r": ledger, rubric ledger\.md, prompt [\d,]+ B")
         self.assertRegex(p.stdout, led + r": audit \S*" + tool + r" audit --json --ledger \S+" +
-                         led + r": found on PATH")
-        self.assertEqual(self.tool_calls(), [])
+                         led + r": its audit answers for this format-2 ledger")
+        self.assertEqual([c["argv"][0] for c in self.tool_calls()], ["audit"])  # n21
         self.assertEqual(self.calls(), [])
 
 
@@ -305,9 +308,9 @@ class LedgerReply(LedgerBase):
         with open(self.where(top, LED + ".proposals.txt")) as fh:
             lines = fh.read().splitlines()
         self.assertEqual(len(lines), 2)
-        self.assertTrue(all(ln.startswith(ledger.SHOWN_TOOL + " new --title ") for ln in lines))
-        self.assertIn("--area Painting", lines[0])
-        self.assertIn("--retires 1.2", lines[0])
+        self.assertTrue(all(ln.startswith(ledger.SHOWN_TOOL + " new --title=") for ln in lines))
+        self.assertIn("--area=Painting", lines[0])
+        self.assertIn("--retires=1.2", lines[0])
         self.assertNotIn("--area", lines[1])
         self.assertTrue(os.path.isdir(self.where(top, LED + ".proposals")))
 
@@ -408,9 +411,9 @@ class Proposals(LedgerBase):
         news = self.tool_calls("new")
         self.assertEqual(len(news), 2)
         self.assertNotEqual(news[0]["cwd"], news[1]["cwd"])
-        out = os.path.realpath(self.out) + os.sep
+        # n20: the copies are outside the output folder, so check's own run at the top is left out
         lints = [c for c in self.tool_calls("render") if "--lint" in c["argv"]
-                 and os.path.realpath(c["cwd"]).startswith(out)]
+                 and os.path.realpath(c["cwd"]) != top]
         self.assertEqual([c["cwd"] for c in lints], [c["cwd"] for c in news])
         for n, title in ((1, "One colour log"), (2, "Drying time")):
             other = "Drying time" if n == 1 else "One colour log"
@@ -598,12 +601,15 @@ class LedgerLinks(LedgerBase):
         drafts = os.path.join(top, "drafts")
         os.makedirs(drafts)
         self.spec(CLEAN_SPEC, **{"new-make-link": [os.path.join(top, DIR, "proposed"), drafts]})
-        r = self.unknown_naming(top, DIR + "/proposed")
+        # n13: the link is a write to an ignored path during the run, so the after-hash makes
+        # the row a fail naming it; the second copy still refused it, so its `new` never ran
+        p, got = self.review_ledger(top)
+        self.assertEqual(p.returncode, 1, got)
+        [r] = got["checks"]
+        self.assertEqual((r["status"], r["changed"]), ("fail", [DIR + "/proposed"]), r)
         self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
                           for c in self.tool_calls("new")], ["One colour log"])
         self.assertEqual(os.listdir(drafts), [])
-        self.assertEqual(r["proposals"], 2, r["detail"])
-        self.assertIn("1 proposal was proved before it", r["detail"])
 
     def test_proposals_a_link_new_made_after_an_accepted_one_counts_the_proved(self):
         # N2 of review 2: the second guard fires at proposal 2, after proposal 1 was accepted
