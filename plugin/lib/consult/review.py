@@ -227,22 +227,25 @@ def changed(before, after):
 # --- the files and the output folder (R1, R6) --------------------------------------------------
 
 def targets(paths, env):
-    """[(top, rel, kind)] the PATHs name, each once; raises Usage."""
+    """[(top, rel, kind)] the PATHs name, each once; raises Usage. Each PATH is taken by its real
+    path, so a file's repo is the one its real path is in, and `rel` is from that repo's top."""
     found = []
     for path in paths or ["."]:
-        here = os.path.abspath(path)
+        here = os.path.realpath(path)
         if os.path.isfile(here):
             top = discover.top_of(os.path.dirname(here), env)
             if not top:
                 raise Usage("usage.review_path", {"path": path})
-            rel = os.path.relpath(os.path.realpath(here), top).replace(os.sep, "/")
+            rel = os.path.relpath(here, os.path.realpath(top)).replace(os.sep, "/")
+            if rel == ".." or rel.startswith("../"):
+                raise Usage("usage.review_path", {"path": "%s (its real path %s)" % (path, here)})
             kind = discover.kind_of(rel)
             if kind not in KINDS:
                 raise Usage("usage.review_kind", {"path": path, "kind": kind or "none"})
             items = [(top, rel, kind)]
         else:
             try:
-                tops = discover.repos_of([path], env)
+                tops = discover.repos_of([here], env)
             except discover.Refused:
                 raise Usage("usage.review_path", {"path": path})
             items = []
