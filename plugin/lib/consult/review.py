@@ -43,6 +43,9 @@ FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([A-Za-z]*)[ \t]*$", re.M)
 # the keys of the harness's JSON answer that may hold the model's reply, in the order tried
 REPLY_KEYS = ("result", "reply", "output", "response", "text", "stdout")
 FIELDS = ("lines", "first_words", "name", "test", "detail", "action")
+# R5's shape of each field, as a refusal says it
+SHAPE_SAID = {"lines": "a text or a whole number", "test": "a whole number or null",
+              "first_words": "a text", "name": "a text", "detail": "a text", "action": "a text"}
 
 
 class Usage(Exception):
@@ -151,6 +154,15 @@ def reply_text(out):
     return max(held, key=len) if held else out
 
 
+def shaped(key, value):
+    """Whether `value` is of R5's shape for the finding's field `key`."""
+    if key == "lines":
+        return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+    if key == "test":
+        return value is None or (isinstance(value, int) and not isinstance(value, bool))
+    return isinstance(value, str)
+
+
 def parse_reply(text, allowed):
     """(findings, rewrite) of a reply in R5's shape; raises Unread."""
     fences = list(FENCE_LINE.finditer(text))
@@ -173,6 +185,10 @@ def parse_reply(text, allowed):
     for n, f in enumerate(data["findings"], 1):
         if not isinstance(f, dict):
             raise Unread("finding %d is not an object" % n)
+        for key in FIELDS:
+            if not shaped(key, f.get(key)):
+                raise Unread("finding %d's %s is %s, not %s" % (
+                    n, key, json.dumps(f.get(key))[:80], SHAPE_SAID[key]))
         name = f.get("name")
         if name not in allowed:
             raise Unread("finding %d names %s, which its rubric does not list"
