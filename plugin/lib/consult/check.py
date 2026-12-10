@@ -162,7 +162,13 @@ def one_run(repo, checker, run, env, walls, under=()):
     return rows, True
 
 
-def check_repo(top, env, walls, under=()):
+def context(env, under=()):
+    """The run's context for check's own rules: each tool's describe runs once, bounded."""
+    return gaps.Context(env, under, run=bounded, inside=inside, child_env=child_env,
+                        timeout=Timeout)
+
+
+def check_repo(top, env, walls, under=(), ctx=None):
     """(rows, the repo's files, how many checkers ran) for the repository at `top`."""
     repo = discover.Repo(top, env)
     rows, ran = [], 0
@@ -183,7 +189,7 @@ def check_repo(top, env, walls, under=()):
             rows += got
             started = started or began
         ran += started
-    rows += gaps.check_repo(repo)
+    rows += gaps.check_repo(repo, ctx or context(env, under))
     for f in repo.files:
         if f.kind in UNCHECKED and f.read in ([], ["hygiene"]):
             rows.append({"name": "%s %s" % (f.kind, f.shown), "status": "note",
@@ -219,8 +225,9 @@ def run_check(t, paths, as_json, env, walls=None):
         t.error("usage.check_path", path=exc.args[0])
         return 2
     every, listing, reports = [], [], []
+    ctx = context(env, tops)
     for top in tops:
-        rows, files, ran = check_repo(top, env, walls, tops)
+        rows, files, ran = check_repo(top, env, walls, tops, ctx)
         every += rows
         listing += [{"repo": top, "file": f.shown, "kind": f.kind, "checkers": f.read,
                      "bytes": f.bytes, "tokens": f.tokens} for f in files]

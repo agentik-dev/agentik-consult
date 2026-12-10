@@ -7,8 +7,33 @@ stub that prints the output `tests/fixtures/recorded.json` holds, recorded from 
 the installed tool. No test runs an installed tool or reads the real home folder.
 """
 
-from tests.test_c1_check import CLEAN, Base, rows_of
+import json
+import os
+import sys
+
+from tests.test_c1_check import CLEAN, RECORDED, STUB, Base, Readonly, rows_of, write
 from consult import gaps, table  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
+
+WORD = table.LEDGER_TOOL[len("agentik-"):]
+# c1's stub, which also counts its describe runs in the file CONSULT_DESCRIBED names
+COUNTING = STUB.replace("a = sys.argv[1:]\n", "a = sys.argv[1:]\nif a[:1] == ['describe']:\n"
+                        "    open(os.environ['CONSULT_DESCRIBED'], 'a').write('1\\n')\n")
+# a suite command's describe, made up: two verbs of its own, `update` among them
+SUITE = json.dumps({"schema": "agentik.describe/1", "ok": True, "tool": "harness",
+                    "verbs": [{"name": "update", "top": True}, {"name": "records", "top": True}]})
+
+
+def with_top(text, allow=False):
+    """CLEAN with its top instruction file's text replaced by `text`."""
+    files = dict(CLEAN, **{"CLAUDE.md": text})
+    if allow:
+        files[".hygiene-allow"] += "CLAUDE.md: sibling  # names the ledger tool\n"
+    return files
+
+
+def consult(got, status=None):
+    return [(r["status"], r["detail"]) for r in rows_of(got, "consult")
+            if status is None or r["status"] == status]
 
 
 def sized(n, head="# Big\n"):
@@ -101,3 +126,127 @@ class Unread(Base):
         self.assertEqual(notes(got), [])
         by_file = {f["file"]: f for f in got["files"]}
         self.assertEqual(by_file["CLAUDE.md"]["bytes"], len(CLEAN["CLAUDE.md"]))
+
+
+class References(Base):
+    TEXT = ("# Widgets\n\nSee `docs/here.md`, `docs/here.md:12`, `docs/` and `docs/gone.md`.\n"
+            "Notes in `~/notes/x.md`; any `<file>`, every `*.md`, `https://example.com/a.md`,\n"
+            "`/paint:brush`, `/help`, `--out=a/b` and `widgets paint`.\n\n```\n"
+            "`docs/fenced.md`\n```\n")
+
+    def test_references_one_warn_for_the_path_that_does_not_resolve(self):
+        files = with_top(self.TEXT)
+        files["docs/here.md"] = "# Here\n"
+        top = self.repo(files=files)
+        write(self.home, {"notes/x.md": "x\n"})
+        p, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `docs/gone.md` does not resolve")])
+        self.assertEqual(p.returncode, 0, got["checks"])
+        text = self.run_tool("check", top)
+        self.assertIn("CLAUDE.md:3: reference `docs/gone.md` does not resolve", text.stdout)
+        self.assertEqual(text.returncode, 0)
+
+    def test_references_home_is_the_given_environments_not_the_process(self):
+        top = self.repo(files=with_top("# W\n\n`~/notes/x.md`\n"))
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `~/notes/x.md` does not resolve")])
+        write(self.home, {"notes/x.md": "x\n"})
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [])
+
+    def test_references_a_nested_file_resolves_from_its_own_folder_and_the_top(self):
+        files = dict(CLEAN, **{"sub/CLAUDE.md": "`near.md`, `docs/top.md`, `far.md`\n",
+                               "sub/near.md": "x\n", "docs/top.md": "x\n"})
+        top = self.repo(files=files)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "sub/CLAUDE.md:1: reference `far.md` does not resolve")])
+
+
+class Verbs(Base):
+    def setUp(self):
+        super(Verbs, self).setUp()
+        self.stub(table.LEDGER_TOOL, COUNTING % sys.executable)
+        self.described = os.path.join(self.tmp, "described")
+        self.env["CONSULT_DESCRIBED"] = self.described
+        with open(self.spec_path) as fh:
+            self.spec(json.load(fh), describe=RECORDED["describe"])
+
+    def runs(self):
+        if not os.path.exists(self.described):
+            return 0
+        with open(self.described) as fh:
+            return len(fh.read().split())
+
+    def test_verbs_a_listed_verb_resolves_and_another_warns_one_describe(self):
+        text = ("# W\n\nRun `agentik %s render`, then `%s frob`,\nthen `%s render --check`.\n"
+                % (WORD, table.LEDGER_TOOL, table.LEDGER_TOOL))
+        top = self.repo(files=with_top(text, allow=True))
+        p, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("warn", "CLAUDE.md:3: reference `%s frob` does not resolve" % table.LEDGER_TOOL)])
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(p.returncode, 0, got["checks"])
+
+    def test_verbs_a_tool_not_on_path_is_one_note_and_the_exit_is_unchanged(self):
+        text = "# W\n\n`agentik-frobber paint` and\n`agentik-frobber brush --all`\n"
+        top = self.repo(files=with_top(text))
+        p, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("note", "agentik-frobber is not on PATH, so 2 reference(s) to its verbs are not "
+             "checked: CLAUDE.md:3, CLAUDE.md:4")])
+        self.assertEqual(rows_of(got, "consult")[0]["name"], "consult agentik-frobber")
+        self.assertEqual(p.returncode, 0)
+
+    def test_verbs_a_verb_of_the_suite_command_is_no_tool(self):
+        top = self.repo(files=with_top("# W\n\n`agentik update all`, `agentik paint brush`\n"))
+        # no suite command on PATH: a word no installed agentik-<word> matches is skipped
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [])
+        self.stub("agentik", "#!/bin/sh\nprintf '%%s\\n' '%s'\n" % SUITE)
+        _, got = self.check_json(top)
+        self.assertEqual(consult(got), [
+            ("note", "agentik-paint is not on PATH, so 1 reference(s) to its verbs are not "
+             "checked: CLAUDE.md:3")])
+
+    def test_verbs_a_tool_whose_describe_gives_no_verdict_is_a_note(self):
+        with open(self.spec_path) as fh:
+            self.spec(json.load(fh), describe={"exit": 0, "stdout": "not json"})
+        top = self.repo(files=with_top("`%s render`\n" % table.LEDGER_TOOL, allow=True))
+        p, got = self.check_json(top)
+        self.assertEqual([s for s, _ in consult(got)], ["note"])
+        self.assertIn("gave no verdict", consult(got)[0][1])
+        self.assertEqual(p.returncode, 0)
+
+    def test_verbs_a_tool_inside_the_repo_under_review_is_not_run(self):
+        files = with_top("`agentik-inner paint`\n")
+        files["bin/agentik-inner"] = "#!/bin/sh\necho ran >> %s\n" % self.described
+        top = self.repo(files=files)
+        os.chmod(os.path.join(top, "bin", "agentik-inner"), 0o755)
+        _, got = self.check_json(top, PATH=os.path.join(top, "bin") + ":" + self.env["PATH"])
+        self.assertEqual([s for s, _ in consult(got)], ["note"])
+        self.assertIn("is inside the repo under review", consult(got)[0][1])
+        self.assertEqual(self.runs(), 0)
+
+
+class ReadonlyGaps(Base):
+    snapshot = Readonly.snapshot
+
+    def test_readonly_a_reference_outside_the_repo_is_never_opened(self):
+        outside = os.path.join(self.tmp, "elsewhere", "kept.md")
+        write(self.tmp, {"elsewhere/kept.md": "x\n"})
+        write(self.home, {"notes/x.md": "x\n"})
+        os.chmod(outside, 0)
+        self.addCleanup(os.chmod, outside, 0o644)
+        text = "# W\n\n`%s`, `~/notes/x.md`, `docs/gone.md`, `agentik-frobber paint`\n" % outside
+        top = self.repo(files=with_top(text))
+        notes_folder = os.path.join(self.home, "notes")
+        before, home = self.snapshot(top), self.snapshot(notes_folder)
+        p, got = self.check_json(top)
+        self.assertEqual([s for s, _ in consult(got)], ["warn", "note"])
+        self.assertEqual(self.snapshot(top), before)
+        self.assertEqual(self.snapshot(notes_folder), home)
+        self.assertEqual(os.stat(outside).st_mode & 0o777, 0)
+        self.assertEqual(p.returncode, 0)
