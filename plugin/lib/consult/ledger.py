@@ -1,0 +1,444 @@
+"""`review` of a format-2 ledger (packet c4-ledger-review R2 to R8; ADR 1.1, 1.2 and 1.6).
+
+One prompt a ledger: the rubric `rubrics/ledger.md`, the ledger's path, `check`'s rows for the
+ledger's files, the output of the ledger tool's `audit --json` passed as text (or its one line,
+`audit: <sentence>`, where it gives none), the questions of OPEN-QUESTIONS.md still open, and the
+ledger whole. The run is review's. The reply holds findings and proposals and never a rewrite.
+
+Each proposal is proved by the tool that owns the ledger: it becomes one argv of the ledger tool's
+`new`, run in turn in a temp copy under the output folder, a new git repo on branch main holding the
+ledger's files and the CLAUDE.md beside it, committed once. What `new` accepts is kept with the
+files it wrote; what it refuses is a `refused` finding with its sentence. `render --lint` runs once
+on the copy after the last proposal. Nothing runs in the repo under review: the person runs the
+commands `<repo>/<ledger>.proposals.txt` lists, at the repo's top.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import tempfile
+
+from . import check, review, table
+
+KIND = review.LEDGER
+# the ledger tool as a person types it through the suite's command
+SHOWN_TOOL = table.LEDGER_TOOL.replace("-", " ", 1)
+QUESTIONS = "OPEN-QUESTIONS.md"
+# the files of the temp copy, from the ledger's top (R5)
+COPIED = (table.LEDGER, table.LEDGER_FOLDER, QUESTIONS, "PREFERENCES.md", "CLAUDE.md")
+# R4's proposal, its text fields, and the finding a refusal gives
+PROPOSAL_FIELDS = ("title", "stands", "choice", "options", "recommend", "area", "statements",
+                   "retires")
+TEXT_FIELDS = ("title", "stands", "choice", "recommend")
+REFUSED = "refused"
+QUESTION = re.compile(r"## \d+\. ")
+HEADING = re.compile(r"^## ", re.M)
+ANSWER = "**Your answer:**"
+# git for the temp copy: no program the configuration names, no hook, no signing
+GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+       "-c", "commit.gpgsign=false", "-c", "user.name=agentik-consult",
+       "-c", "user.email=agentik-consult"]
+
+
+class Copy(Exception):
+    """The temp copy could not be made; its argument says why."""
+
+
+# --- the input (R2) -----------------------------------------------------------------------------
+
+def read(path):
+    """The text at `path`, or None where it cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def open_questions(text):
+    """Each section of OPEN-QUESTIONS.md headed `## N. Title` whose `**Your answer:**` line has
+    nothing after it in the section, or which has no such line, whole."""
+    found = []
+    starts = [m.start() for m in HEADING.finditer(text)]
+    for i, at in enumerate(starts):
+        part = text[at:starts[i + 1] if i + 1 < len(starts) else len(text)]
+        if not QUESTION.match(part):
+            continue
+        if ANSWER in part and part.split(ANSWER, 1)[1].strip():
+            continue
+        found.append(part.rstrip("\n") + "\n")
+    return found
+
+
+def tool(env, tops):
+    """(the ledger tool's absolute path, None), or (None, why it is not run)."""
+    exe = shutil.which(table.LEDGER_TOOL, path=env.get("PATH"))
+    if not exe:
+        return None, "%s is not on PATH" % table.LEDGER_TOOL
+    exe = os.path.abspath(exe)
+    held = check.inside(exe, tops)
+    if held:
+        return None, ("the %s found on PATH, %s, is inside the repo under review %s, so it is "
+                      "not run" % (table.LEDGER_TOOL, exe, held))
+    return exe, None
+
+
+def sentence(code, out, err):
+    """A tool's one sentence: the last line of its stderr, else of its stdout, spaces closed up."""
+    every = [" ".join(ln.split()) for ln in (table.lines(err) or table.lines(out))]
+    return every[-1] if every else "exit %s with no line" % code
+
+
+def audit_argv(exe, path):
+    return [exe, "audit", "--json", "--ledger", path]
+
+
+def run_audit(path, top, env, tops):
+    """(audit's stdout, None) where it answers, else (None, its one line `audit: <sentence>`).
+    Its JSON is passed on as text, never parsed, so a format-2 audit reaches the model as it is."""
+    exe, why = tool(env, tops)
+    if not exe:
+        return None, "audit: " + why
+    try:
+        code, out, err = check.bounded(audit_argv(exe, path), top, check.child_env(env),
+                                       table.WALL)
+    except check.Timeout:
+        return None, "audit: no answer inside its wall of %d s" % table.WALL
+    except OSError as exc:
+        return None, "audit: could not start: %s" % (exc.strerror or exc)
+    if code == 0 and out.strip():
+        return out, None
+    return None, "audit: " + sentence(code, out, err)
+
+
+def fenced(text):
+    fence = review.fence_for(text)
+    body = text if text.endswith("\n") or not text else text + "\n"
+    return fence + "\n" + body + fence
+
+
+def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audit_line=None):
+    """The one prompt of one ledger (R2): the rubric, the path, check's rows for the ledger's
+    files (None in a dry run), audit's output as text or its one line, the open questions and
+    the ledger whole."""
+    if rows is None:
+        said = ["Not run in this dry run."]
+    elif not rows:
+        said = ["None: the check gave no row for the ledger's files."]
+    else:
+        said = [review.row_line(r) for r in rows]
+    audit = fenced(audit_out) if audit_out is not None else (audit_line or "audit: not run")
+    asked = fenced("\n".join(questions)) if questions else "None: no question is open."
+    return "\n".join([rubric_text.rstrip("\n"), "", "## The ledger under review", "",
+                      "Path: %s" % shown, "Kind: %s" % KIND, "",
+                      "## The check's rows for the ledger's files", ""] + said +
+                     ["", "## The audit's output", "", audit, "", "## The open questions", "",
+                      asked, "", "## The ledger's text", "", fenced(text)]) + "\n"
+
+
+# --- the reply (R4) ----------------------------------------------------------------------------
+
+def texts(value):
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def proposal(n, p):
+    """Proposal `n` of R4's shape, its empty fields made empty lists; raises Unread."""
+    if not isinstance(p, dict):
+        raise review.Unread("proposal %d is not an object" % n)
+
+    def wrong(key, shape):
+        return review.Unread("proposal %d's %s is %s, not %s"
+                             % (n, key, json.dumps(p.get(key))[:80], shape))
+    for key in TEXT_FIELDS:
+        if not isinstance(p.get(key), str):
+            raise wrong(key, "a text")
+    options = p.get("options")
+    if not isinstance(options, list) or not all(
+            isinstance(o, dict) and isinstance(o.get("label"), str)
+            and isinstance(o.get("effect"), str) for o in options):
+        raise wrong("options", "a list of {label, effect}")
+    area = p.get("area")
+    if area is not None and not isinstance(area, str):
+        raise wrong("area", "a text or empty")
+    statements = p.get("statements")
+    if statements is not None and not texts(statements):
+        raise wrong("statements", "a list of texts")
+    retires = p.get("retires")
+    if isinstance(retires, str):
+        retires = [retires] if retires.strip() else []
+    if retires is not None and not texts(retires):
+        raise wrong("retires", "a list of statement ids")
+    return {"title": p["title"], "stands": p["stands"], "choice": p["choice"],
+            "options": [{"label": o["label"], "effect": o["effect"]} for o in options],
+            "recommend": p["recommend"], "area": area or "", "statements": statements or [],
+            "retires": retires or []}
+
+
+def parse_reply(text, allowed):
+    """(findings, proposals) of a reply in R4's shape; raises Unread. `rewrite` is null or
+    absent: the rendered ledger is never rewritten."""
+    data = review.reply_object(text)
+    if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
+            or not isinstance(data.get("proposals"), list):
+        raise review.Unread("the reply is not one object with findings and proposals")
+    if data.get("rewrite") is not None:
+        raise review.Unread("the reply's rewrite is not null, and a ledger is never rewritten")
+    findings = review.read_findings(data["findings"], allowed)
+    return findings, [proposal(n, p) for n, p in enumerate(data["proposals"], 1)]
+
+
+# --- the proposals, proved by the ledger tool (R5) ------------------------------------------
+
+def new_words(p):
+    """The words of `new` for proposal `p`, after the verb (R5)."""
+    words = ["--title", p["title"], "--stands", p["stands"], "--choice", p["choice"]]
+    for o in p["options"]:
+        words += ["--option", "%s: %s" % (o["label"], o["effect"])]
+    words += ["--recommend", p["recommend"]]
+    if p["area"]:
+        words += ["--area", p["area"]]
+    for s in p["statements"]:
+        words += ["--statement", s]
+    for r in p["retires"]:
+        words += ["--retires", r]
+    return words
+
+
+def shown_new(p):
+    """The command a person runs at the repo's top, shell-quoted (R6)."""
+    return " ".join([SHOWN_TOOL, "new"] + [shlex.quote(w) for w in new_words(p)])
+
+
+def files_of(folder):
+    """{path from `folder`: its bytes} of every file under `folder`, its .git aside."""
+    found = {}
+    for here, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for name in names:
+            path = os.path.join(here, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path, "rb") as fh:
+                    found[os.path.relpath(path, folder).replace(os.sep, "/")] = fh.read()
+    return found
+
+
+def git(copy, env, *args):
+    try:
+        code, out, err = check.bounded(GIT + ["-C", copy] + list(args), copy,
+                                       check.child_env(env), table.WALL)
+    except check.Timeout:
+        raise Copy("git %s gave no answer inside %d s" % (args[0], table.WALL))
+    except OSError as exc:
+        raise Copy("git could not start: %s" % (exc.strerror or exc))
+    if code != 0:
+        raise Copy("git %s exited %d: %s" % (args[0], code, sentence(code, out, err)))
+
+
+def temp_copy(top, out, env):
+    """A new git repo under the output folder, on branch main, holding the ledger's files and
+    the CLAUDE.md beside it as they stand, committed once; raises Copy."""
+    copy = tempfile.mkdtemp(prefix=".ledger-", dir=out)
+    taken = []
+    try:
+        for name in COPIED:
+            src, dst = os.path.join(top, name), os.path.join(copy, name)
+            if os.path.isdir(src) and not os.path.islink(src):
+                shutil.copytree(src, dst, symlinks=True)
+            elif os.path.isfile(src):
+                shutil.copyfile(src, dst)
+            else:
+                continue
+            taken.append(name)
+    except (OSError, shutil.Error) as exc:
+        shutil.rmtree(copy, ignore_errors=True)
+        raise Copy("the ledger's files could not be copied: %s" % exc)
+    try:
+        git(copy, env, "init", "-q", "-b", "main")
+        git(copy, env, "add", "--", *taken)
+        git(copy, env, "commit", "-q", "--no-verify", "-m", "the ledger as it stands")
+    except Copy:
+        shutil.rmtree(copy, ignore_errors=True)
+        raise
+    return copy
+
+
+def keep(n, before, after, folder):
+    """The files `new` wrote, copied under `folder`/n: a file it created whole, and of a file it
+    added to, the text it added (the question); their paths."""
+    kept = []
+    for rel in sorted(after):
+        old = before.get(rel)
+        if old == after[rel]:
+            continue
+        data = after[rel][len(old):] if old is not None and after[rel].startswith(old) \
+            else after[rel]
+        path = os.path.join(folder, str(n), rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        kept.append(path)
+    return kept
+
+
+def render_lint(exe, led, copy, env):
+    """`render --lint`'s line on the temp copy, after the last proposal."""
+    try:
+        code, out, err = check.bounded([exe, "render", "--lint", "--ledger", led], copy,
+                                       check.child_env(env), table.WALL)
+    except check.Timeout:
+        return "no answer inside its wall of %d s" % table.WALL
+    except OSError as exc:
+        return "could not start: %s" % (exc.strerror or exc)
+    every = [" ".join(ln.split()) for ln in table.lines(out) + table.lines(err)]
+    return ("exit %d: " % code if code else "") + ("; ".join(every) or "no line")
+
+
+def prove(proposals, top, ctx, folder):
+    """(each proposal's result, render --lint's line, why none was proved or None). A result is
+    {n, proposal, verdict: accepted|refused, said, warnings, written} or {..., sentence}."""
+    exe, why = tool(ctx["env"], ctx["tops"])
+    if not exe:
+        return [], None, why
+    try:
+        copy = temp_copy(top, ctx["out"], ctx["env"])
+    except Copy as exc:
+        return [], None, "the temp copy could not be made: %s" % exc
+    try:
+        led = os.path.join(copy, table.LEDGER)
+        env = check.child_env(ctx["env"])
+        results = []
+        for n, p in enumerate(proposals, 1):
+            before = files_of(copy)
+            argv = [exe, "new", "--ledger", led] + new_words(p)
+            got = {"n": n, "proposal": p}
+            try:
+                code, out, err = check.bounded(argv, copy, env, table.WALL)
+            except check.Timeout:
+                code, out, err = None, "", "no answer inside its wall of %d s" % table.WALL
+            except OSError as exc:
+                code, out, err = None, "", "could not start: %s" % (exc.strerror or exc)
+            if code == 0:
+                got.update(verdict="accepted", said=table.lines(out), warnings=table.lines(err),
+                           written=keep(n, before, files_of(copy), folder))
+            else:
+                got.update(verdict=REFUSED, sentence=sentence(code, out, err))
+            results.append(got)
+        return results, render_lint(exe, led, copy, ctx["env"]), None
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+# --- the output (R6) and the row (R8) -----------------------------------------------------------
+
+def block(lines):
+    return [fenced("\n".join(lines))] if lines else []
+
+
+def page(shown, rubric_path, findings, proposals, results, audit_line, lint, why, txt):
+    cell = review.cell
+    lines = ["# Review of %s" % shown, "", "| item | value |", "|---|---|",
+             "| file | %s |" % cell(shown), "| kind | %s |" % KIND,
+             "| rubric | %s |" % os.path.basename(rubric_path),
+             "| audit | %s |" % (cell(audit_line) if audit_line else "answered; its JSON was in "
+                                  "the prompt"),
+             "| proposals | %d, %d refused |" % (len(proposals), sum(
+                 r["verdict"] == REFUSED for r in results)),
+             "| commands | %s |" % cell(txt)]
+    if why:
+        lines.append("| not proved | %s |" % cell(why))
+    lines.append("| render --lint | %s |" % cell(lint if lint is not None else
+                                                  "not run: no proposal was proved"))
+    lines.append("")
+    if findings:
+        lines += ["| lines | first words | name | test | detail | action |",
+                  "|---|---|---|---|---|---|"]
+        lines += ["| %s |" % " | ".join(cell(f[k]) for k in review.FIELDS) for f in findings]
+    else:
+        lines.append("No finding.")
+    done = {r["n"]: r for r in results}
+    for n, p in enumerate(proposals, 1):
+        r = done.get(n)
+        lines += ["", "## Proposal %d: %s" % (n, p["title"]), ""]
+        if r is None:
+            lines += ["Not proved: %s. It has no line in the commands." % why, ""]
+        elif r["verdict"] == REFUSED:
+            lines += ["`new` refused it in the temp copy, so it is a `refused` finding and has "
+                      "no line in the commands:", ""] + block([r["sentence"]]) + [""]
+        else:
+            lines += ["`new` accepted it in the temp copy:", ""] + block(r["said"]) + [""]
+            lines += (["Its warnings:", ""] + block(r["warnings"]) + [""]) if r["warnings"] \
+                else ["No warning.", ""]
+            lines += ["Written, in the output folder:", ""] + \
+                ["- %s" % path for path in r["written"]] + [""]
+        lines += ["The command, run at the repo's top:", "", fenced(shown_new(p))]
+    return "\n".join(lines) + "\n"
+
+
+def counted(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def review_ledger(top, rel, rows, ctx):
+    """The row of one ledger's run; writes its page, its proposals and its commands under ctx's
+    output folder."""
+    path = os.path.join(top, rel)
+    rubric_path, rubric_text = review.rubric(KIND)
+    text = read(path)
+    if text is None:
+        return review.file_row(top, rel, KIND, "unknown", "%s cannot be read" % rel)
+    questions = open_questions(read(os.path.join(top, QUESTIONS)) or "")
+    base = os.path.join(ctx["out"], ctx["names"][top], rel)
+    audit = {}
+
+    def prompt():
+        audit["out"], audit["line"] = run_audit(path, top, ctx["env"], ctx["tops"])
+        return build_prompt(rubric_text, rel, rows, text, questions, audit["out"], audit["line"])
+    failed, out = review.ask(top, rel, KIND, prompt, base, ctx)
+    if failed:
+        return failed
+    raw = base + ".reply.txt"
+    try:
+        findings, proposals = parse_reply(review.reply_text(out), set(review.names(rubric_text)))
+    except review.Unread as exc:
+        review.write_text(raw, out)
+        return review.file_row(top, rel, KIND, "unknown", "%s; the raw reply is kept in %s"
+                               % (exc, raw), output=raw)
+    results, lint, why = prove(proposals, top, ctx, base + ".proposals") if proposals \
+        else ([], None, None)
+    found = len(findings)
+    refused = [r for r in results if r["verdict"] == REFUSED]
+    findings += [{"lines": "", "first_words": r["proposal"]["title"], "name": REFUSED,
+                  "test": None, "detail": r["sentence"],
+                  "action": "Reword the proposal; it has no line in the commands."}
+                 for r in refused]
+    txt = base + ".proposals.txt"
+    review.write_text(txt, "".join(shown_new(r["proposal"]) + "\n" for r in results
+                                   if r["verdict"] == "accepted"))
+    out_page = base + ".review.md"
+    review.write_text(out_page, page(rel, rubric_path, findings, proposals, results,
+                                     audit.get("line"), lint, why, txt))
+    detail = "%s, %s, %d refused; %s" % (counted(found, "finding"),
+                                         counted(len(proposals), "proposal"), len(refused),
+                                         out_page)
+    more = {"findings": found, "proposals": len(proposals), "refused": len(refused),
+            "output": out_page, "commands": txt}
+    if why:
+        return review.file_row(top, rel, KIND, "unknown", "%s, so no proposal was proved; %s"
+                               % (why, detail), remedy=table.REMEDY[table.LEDGER_TOOL], **more)
+    return review.file_row(top, rel, KIND, "ok", detail, **more)
+
+
+def dry_facts(top, rel, env, tops):
+    """(the prompt's size without check's rows and audit's output, audit's command, whether the
+    ledger tool is found to answer it); it starts nothing (R8)."""
+    path = os.path.join(top, rel)
+    _, rubric_text = review.rubric(KIND)
+    questions = open_questions(read(os.path.join(top, QUESTIONS)) or "")
+    size = len(build_prompt(rubric_text, rel, None, read(path) or "", questions,
+                            audit_line="audit: not run in this dry run").encode("utf-8"))
+    exe, why = tool(env, tops)
+    command = " ".join(shlex.quote(w) for w in audit_argv(exe or table.LEDGER_TOOL, path))
+    return size, command, "found on PATH" if exe else why

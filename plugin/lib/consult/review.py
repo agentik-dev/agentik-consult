@@ -1,5 +1,6 @@
 """`review [PATH...] [--json] [--out DIR] [--dry-run] [--yes]`: a proposed rewrite a person asks
-for (packet c3-review R1 to R8; ADR 1.1, 1.5 and 1.6).
+for (packet c3-review R1 to R8; ADR 1.1, 1.5 and 1.6). A format-2 ledger is reviewed by
+`ledger.py` (packet c4-ledger-review), through this module's scope, harness run and reply reading.
 
 Each file of the four kinds review reads gets one prompt: its rubric (a file under `rubrics/`,
 read at run time), the file's path and kind, `check`'s rows for it, and its text whole. The
@@ -27,8 +28,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUBRICS = os.path.join(HERE, "rubrics")
 # the kinds review reads, each with its rubric's file (R1, R3)
 RUBRIC_OF = {"claude-md": "claude-md.md", "agents-md": "claude-md.md", "skill": "skill.md",
-             "agent": "agent.md"}
+             "agent": "agent.md", "ledger": "ledger.md"}
+# the four kinds of file c3 reads; a format-2 ledger is the kind LEDGER (c4 R1)
+# and a ledger of another format is left out naming the ledger tool's MIGRATE
 KINDS = ("claude-md", "agents-md", "skill", "agent")
+LEDGER = "ledger"
+MIGRATE = "%s migrate --plan" % table.LEDGER_TOOL.replace("-", " ", 1)
 HARNESS = "agentik-harness"
 HARNESS_REMEDY = "claude plugin install harness@agentik, then /harness:install-cli"
 LABEL = "consult-review"
@@ -192,10 +197,10 @@ def reply_in(block):
     return data if isinstance(data, dict) and "findings" in data else None
 
 
-def parse_reply(text, allowed):
-    """(findings, rewrite) of a reply in R5's shape; raises Unread. Of several fenced blocks the
-    last that parses and holds `findings` is the reply (N5); with none, the first block marked
-    json, else the first block, else the text, is read and its fault said."""
+def reply_object(text):
+    """The reply's JSON value; raises Unread. Of several fenced blocks the last that parses and
+    holds `findings` is the reply (N5); with none, the first block marked json, else the first
+    block, else the text, is read and its fault said."""
     replies = [d for d in (reply_in(b) for b in blocks(text)) if d is not None]
     if replies:
         data = replies[-1]
@@ -210,14 +215,25 @@ def parse_reply(text, allowed):
             data, _ = json.JSONDecoder().raw_decode(text, at)
         except (ValueError, RecursionError) as exc:
             raise Unread("the reply's JSON does not parse: %s" % exc)
+    return data
+
+
+def parse_reply(text, allowed):
+    """(findings, rewrite) of a reply in R5's shape; raises Unread."""
+    data = reply_object(text)
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
             or "rewrite" not in data:
         raise Unread("the reply is not one object with findings and rewrite")
     rewrite = data["rewrite"]
     if rewrite is not None and not isinstance(rewrite, str):
         raise Unread("the reply's rewrite is neither text nor null")
+    return read_findings(data["findings"], allowed), rewrite
+
+
+def read_findings(items, allowed):
+    """The findings of R5's shape, each named from `allowed`; raises Unread."""
     findings = []
-    for n, f in enumerate(data["findings"], 1):
+    for n, f in enumerate(items, 1):
         if not isinstance(f, dict):
             raise Unread("finding %d is not an object" % n)
         for key in FIELDS:
@@ -229,7 +245,7 @@ def parse_reply(text, allowed):
             raise Unread("finding %d names %s, which its rubric does not list"
                          % (n, json.dumps(name)))
         findings.append({k: f.get(k) for k in FIELDS})
-    return findings, rewrite
+    return findings
 
 
 # --- the repo, read-only (R7) ------------------------------------------------------------------
@@ -276,9 +292,32 @@ def moves(own, before, after):
 
 # --- the files and the output folder (R1, R6) --------------------------------------------------
 
-def targets(paths, env):
+def ledger_format(top):
+    """The format of the ledger at `top` as review takes it (c4 R1): "2" only where its front
+    matter says 2 and the records' folder stands beside it."""
+    fmt = table.ledger_format(os.path.join(top, table.LEDGER))
+    if fmt == "2" and not os.path.isdir(os.path.join(top, table.LEDGER_FOLDER)):
+        return "2 with no %s/ folder" % table.LEDGER_FOLDER
+    return fmt
+
+
+def ledger_target(top, rel, path):
+    """The kind of a file PATH of the ledger's kind: LEDGER for a format-2 ledger file at the
+    top; raises Usage for a format-1 one, a record, the questions or the preferences (c4 R1)."""
+    if rel != table.LEDGER:
+        raise Usage("usage.review_ledger_part", {"path": path,
+                                                  "ledger": os.path.join(top, table.LEDGER)})
+    fmt = ledger_format(top)
+    if fmt != "2":
+        raise Usage("usage.review_ledger_format", {"path": path, "format": fmt, "migrate": MIGRATE})
+    return LEDGER
+
+
+def targets(paths, env, left=None):
     """[(top, rel, kind)] the PATHs name, each once; raises Usage. Each PATH is taken by its real
-    path, so a file's repo is the one its real path is in, and `rel` is from that repo's top."""
+    path, so a file's repo is the one its real path is in, and `rel` is from that repo's top. A
+    repo's format-2 ledger file is one of its files; a ledger of another format is left out and
+    named in `left`, a list, as {repo, file, format} (c4 R1)."""
     found = []
     for path in paths or ["."]:
         here = os.path.realpath(path)
@@ -290,7 +329,9 @@ def targets(paths, env):
             if rel == ".." or rel.startswith("../"):
                 raise Usage("usage.review_path", {"path": "%s (its real path %s)" % (path, here)})
             kind = discover.kind_of(rel)
-            if kind not in KINDS:
+            if kind == "ledger":
+                kind = ledger_target(top, rel, path)
+            elif kind not in KINDS:
                 raise Usage("usage.review_kind", {"path": path, "kind": kind or "none"})
             items = [(top, rel, kind)]
         else:
@@ -300,8 +341,19 @@ def targets(paths, env):
                 raise Usage("usage.review_path", {"path": path})
             items = []
             for top in tops:
-                items += [(top, f.rel, f.kind) for f in discover.Repo(top, env).files
-                          if not f.records and f.kind in KINDS]
+                for f in discover.Repo(top, env).files:
+                    if f.records:
+                        continue
+                    if f.kind in KINDS:
+                        items.append((top, f.rel, f.kind))
+                    elif f.rel == table.LEDGER:
+                        fmt = ledger_format(top)
+                        if fmt == "2":
+                            items.append((top, f.rel, LEDGER))
+                        elif left is not None:
+                            gone = {"repo": top, "file": f.rel, "format": fmt}
+                            if gone not in left:
+                                left.append(gone)
         found += [i for i in items if i not in found]
     if len(found) > MOST:
         raise Usage("usage.review_many", {"count": len(found), "most": MOST})
@@ -453,6 +505,51 @@ def file_row(top, rel, kind, status, detail, remedy=None, **more):
     return r
 
 
+def ask(top, rel, kind, prompt_of, base, ctx):
+    """(a row, None) where the harness gave no reply to read, else (None, its stdout): the
+    harness, by its absolute path outside every repo under review, runs `prompt_of()`'s prompt
+    in a new folder under the output folder, through check's bounded runner (R4)."""
+    exe = ctx["harness"]
+    if not exe:
+        return file_row(top, rel, kind, "unknown", "%s not on PATH, so %s was not reviewed"
+                        % (HARNESS, rel), remedy=HARNESS_REMEDY), None
+    held = check.inside(exe, ctx["tops"])
+    if held:
+        return file_row(top, rel, kind, "unknown", "the %s found on PATH, %s, is inside the repo "
+                        "under review %s, so it is not run" % (HARNESS, exe, held),
+                        remedy="put an installed %s ahead of the repo's folder on PATH" % HARNESS), None
+    prompt = prompt_of()
+    # under the output folder, which out_dir proves outside every repo, never the process's TMPDIR
+    cwd = tempfile.mkdtemp(prefix=".harness-", dir=ctx["out"])
+    try:
+        argv = harness_argv(exe, cwd, prompt)
+        try:
+            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
+                                           cap=REPLY_BYTES + 1)
+        except check.Timeout:
+            return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
+                            % (HARNESS, ctx["wall"])), None
+        except OSError as exc:
+            return file_row(top, rel, kind, "unknown", "%s could not start: %s"
+                            % (HARNESS, exc.strerror or exc)), None
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
+    raw = base + ".reply.txt"
+    whole = out.encode("utf-8")
+    if code == 0 and len(whole) > REPLY_BYTES:
+        os.makedirs(os.path.dirname(raw), exist_ok=True)
+        with open(raw, "wb") as fh:
+            fh.write(whole[:REPLY_BYTES])
+        return file_row(top, rel, kind, "unknown", "%s's reply is over 1 MiB, so it was not read; "
+                        "its first 1 MiB is kept in %s" % (HARNESS, raw), output=raw), None
+    if code != 0:
+        said = next(iter(table.lines(err) + table.lines(out)), "")
+        write_text(raw, out + err)
+        return file_row(top, rel, kind, "unknown", "%s exited %d%s; its output is kept in %s"
+                        % (HARNESS, code, ": " + said if said else "", raw), output=raw), None
+    return None, out
+
+
 def review_file(top, rel, kind, rows, ctx):
     """The row of one file's run; writes its output files under ctx's folder."""
     path = os.path.join(top, rel)
@@ -464,44 +561,11 @@ def review_file(top, rel, kind, rows, ctx):
         return file_row(top, rel, kind, "unknown", "%s cannot be read: %s"
                         % (rel, exc.strerror or exc))
     base = os.path.join(ctx["out"], ctx["names"][top], rel)
-    exe = ctx["harness"]
-    if not exe:
-        return file_row(top, rel, kind, "unknown", "%s not on PATH, so %s was not reviewed"
-                        % (HARNESS, rel), remedy=HARNESS_REMEDY)
-    held = check.inside(exe, ctx["tops"])
-    if held:
-        return file_row(top, rel, kind, "unknown", "the %s found on PATH, %s, is inside the repo "
-                        "under review %s, so it is not run" % (HARNESS, exe, held),
-                        remedy="put an installed %s ahead of the repo's folder on PATH" % HARNESS)
-    prompt = build_prompt(rubric_text, rel, kind, rows, data.decode("utf-8", errors="replace"))
-    # under the output folder, which out_dir proves outside every repo, never the process's TMPDIR
-    cwd = tempfile.mkdtemp(prefix=".harness-", dir=ctx["out"])
-    try:
-        argv = harness_argv(exe, cwd, prompt)
-        try:
-            code, out, err = check.bounded(argv, cwd, check.child_env(ctx["env"]), ctx["wall"],
-                                           cap=REPLY_BYTES + 1)
-        except check.Timeout:
-            return file_row(top, rel, kind, "unknown", "%s gave no reply inside its wall of %d s"
-                            % (HARNESS, ctx["wall"]))
-        except OSError as exc:
-            return file_row(top, rel, kind, "unknown", "%s could not start: %s"
-                            % (HARNESS, exc.strerror or exc))
-    finally:
-        shutil.rmtree(cwd, ignore_errors=True)
+    failed, out = ask(top, rel, kind, lambda: build_prompt(
+        rubric_text, rel, kind, rows, data.decode("utf-8", errors="replace")), base, ctx)
+    if failed:
+        return failed
     raw = base + ".reply.txt"
-    whole = out.encode("utf-8")
-    if code == 0 and len(whole) > REPLY_BYTES:
-        os.makedirs(os.path.dirname(raw), exist_ok=True)
-        with open(raw, "wb") as fh:
-            fh.write(whole[:REPLY_BYTES])
-        return file_row(top, rel, kind, "unknown", "%s's reply is over 1 MiB, so it was not read; "
-                        "its first 1 MiB is kept in %s" % (HARNESS, raw), output=raw)
-    if code != 0:
-        said = next(iter(table.lines(err) + table.lines(out)), "")
-        write_text(raw, out + err)
-        return file_row(top, rel, kind, "unknown", "%s exited %d%s; its output is kept in %s"
-                        % (HARNESS, code, ": " + said if said else "", raw), output=raw)
     try:
         findings, rewrite = parse_reply(reply_text(out), set(names(rubric_text)))
     except Unread as exc:
@@ -530,13 +594,22 @@ def shown_command(exe):
                                                          "<prompt>"))
 
 
-def dry_run(t, files, as_json, out, exe):
-    """R4's dry run: per file the kind, the rubric, the prompt's size and the command; it starts
-    no checker and no harness, so the prompt is measured without check's rows."""
+def dry_run(t, files, as_json, out, exe, env, tops, left=()):
+    """R4's dry run: per file the kind, the rubric, the prompt's size and the command, and for a
+    ledger the audit's command and whether the ledger tool is found to answer it (c4 R8); it
+    starts no checker, no tool and no harness, so the prompt is measured without check's rows."""
+    from . import ledger
     plan = []
     exe = os.path.abspath(exe) if exe else None
     for top, rel, kind in files:
         rubric_path, rubric_text = rubric(kind)
+        if kind == LEDGER:
+            size, command, state = ledger.dry_facts(top, rel, env, tops)
+            plan.append({"repo": top, "file": rel, "kind": kind,
+                         "rubric": os.path.basename(rubric_path), "bytes": size,
+                         "tokens": gaps.tokens(size), "command": shown_command(exe),
+                         "audit": {"command": command, "state": state}})
+            continue
         try:
             with open(os.path.join(top, rel), "rb") as fh:
                 text = fh.read().decode("utf-8", errors="replace")
@@ -547,13 +620,20 @@ def dry_run(t, files, as_json, out, exe):
                      "rubric": os.path.basename(rubric_path), "bytes": size,
                      "tokens": gaps.tokens(size), "command": shown_command(exe)})
     if as_json:
-        t.json({"schema": "agentik.consult.review-plan/1", "ok": True, "dry_run": True,
-                "files": plan, "out": out})
+        payload = {"schema": "agentik.consult.review-plan/1", "ok": True, "dry_run": True,
+                   "files": plan, "out": out}
+        if left:
+            payload["left_out"] = list(left)
+        t.json(payload)
         return 0
     for p in plan:
-        t.line("review.dry", file=os.path.join(subfolder(p["repo"]), p["file"]),
-               kind=p["kind"], rubric=p["rubric"], bytes=gaps.figure(p["bytes"]),
-               tokens=gaps.figure(p["tokens"]), command=p["command"])
+        shown = os.path.join(subfolder(p["repo"]), p["file"])
+        t.line("review.dry", file=shown, kind=p["kind"], rubric=p["rubric"],
+               bytes=gaps.figure(p["bytes"]), tokens=gaps.figure(p["tokens"]),
+               command=p["command"])
+        if p.get("audit"):
+            t.line("review.dry_audit", file=shown, command=p["audit"]["command"],
+                   state=p["audit"]["state"])
     t.line("review.out_dry", path=out)
     return 0
 
@@ -561,7 +641,7 @@ def dry_run(t, files, as_json, out, exe):
 def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None, tty=False,
                wall=WALL, walls=None):
     env = os.environ if env is None else env
-    repos, rows_of = {}, {}
+    repos, rows_of, left = {}, {}, []
 
     def repo(top):
         if top not in repos:
@@ -571,7 +651,7 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
     try:
         if not (dry or yes or tty):
             raise Usage("usage.review_person", {})
-        files = targets(paths, env)
+        files = targets(paths, env, left)
         tops = []
         for top, _, _ in files:
             if top not in tops:
@@ -584,11 +664,15 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         mid, values = exc.args
         t.error(mid, **values)
         return 2
+    for gone in left:
+        t.line("review.ledger_left", err=True, path=os.path.join(gone["repo"], gone["file"]),
+               format=gone["format"], migrate=MIGRATE)
     if not files:
         t.line("review.none")
         return 0
     if dry:
-        return dry_run(t, files, as_json, folder, shutil.which(HARNESS, path=env.get("PATH")))
+        return dry_run(t, files, as_json, folder, shutil.which(HARNESS, path=env.get("PATH")),
+                       env, tops, left)
     os.makedirs(folder, exist_ok=True)
     found = shutil.which(HARNESS, path=env.get("PATH"))
     ctx = {"out": folder, "env": env, "tops": tops, "wall": wall, "repo": repo,
@@ -600,8 +684,13 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
         before = snapshots(tops, env)
         if top not in rows_of:
             rows_of[top] = check.check_repo(top, env, walls or {}, tops, checked)[0]
-        mine = [r for r in rows_of[top] if r.get("file") == rel]
-        got = review_file(top, rel, kind, mine, ctx)
+        if kind == LEDGER:
+            from . import ledger
+            mine = [r for r in rows_of[top] if discover.kind_of(r.get("file") or "") == "ledger"]
+            got = ledger.review_ledger(top, rel, mine, ctx)
+        else:
+            mine = [r for r in rows_of[top] if r.get("file") == rel]
+            got = review_file(top, rel, kind, mine, ctx)
         moved = moves(top, before, snapshots(tops, env))
         if moved:
             got = file_row(top, rel, kind, "fail", "the repo's files changed during this file's "
@@ -609,10 +698,10 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
             every.append(got)
             break
         every.append(got)
-    return report(t, every, as_json, folder)
+    return report(t, every, as_json, folder, left)
 
 
-def report(t, every, as_json, folder):
+def report(t, every, as_json, folder, left=()):
     statuses = [r["status"] for r in every]
     code = term.grade_exit(statuses)
     if as_json:
@@ -621,6 +710,8 @@ def report(t, every, as_json, folder):
                    "checks": every, "out": folder}
         if "unknown" in statuses:
             payload["unknown"] = statuses.count("unknown")
+        if left:
+            payload["left_out"] = list(left)
         t.json(payload)
         return code
     t.table([(r["status"], [r["name"], check.cut(r["detail"])],
