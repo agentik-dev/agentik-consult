@@ -446,6 +446,14 @@ class Rubrics(unittest.TestCase):
                 self.assertEqual(sorted(o), ["effect", "label"])
         self.assertNotRegex(text, r"\b\d+ (tokens|calls|turns|bytes)\b")
 
+    def test_rubrics_ledger_process_states_the_every_session_exception(self):
+        # B2 of review 1: hq entry 7's exception, in the rubric's own words, inside `process`
+        _, text = review.rubric("ledger")
+        [process] = [ln for ln in text.splitlines() if ln.startswith("- **process**")]
+        self.assertIn("`Every session`", process)
+        self.assertIn("how agents work in the repos the ledger governs", process)
+        self.assertIn("never `process` for that reason alone", process)
+
 
 class LedgerReport(LedgerBase):
     def test_ledger_report_the_row_counts_and_describe_names_the_kind(self):
