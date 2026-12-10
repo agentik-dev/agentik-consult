@@ -50,8 +50,9 @@ MEASURE_WALL = 60
 MOST = 10
 # the bytes of a reply review reads (N9): a longer one is an unknown row, its first MiB kept
 REPLY_BYTES = 1 << 20
-# the prompt is one command word: room is left beside it, and Linux holds one word to 128 KiB (n15)
-WORD_MARGIN = 4096
+# the prompt is one command word: room is left beside it, and Linux holds one word to 128 KiB (n15);
+# the margin, 4 KiB, is consult's own bound, no other tool's figure
+WORD_MARGIN = 1 << 12
 LINUX_WORD = 1 << 17
 # a rubric's name line, in its `## The names` section: `- **name**: meaning`
 NAME_LINE = re.compile(r"^- \*\*([^*]+)\*\*: ")
