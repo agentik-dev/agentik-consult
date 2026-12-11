@@ -172,9 +172,10 @@ def context(env, under=()):
                         timeout=Timeout)
 
 
-def check_repo(top, env, walls, under=(), ctx=None, repo=None):
+def check_repo(top, env, walls, under=(), ctx=None, repo=None, leave=()):
     """(rows, the repo's files, how many checkers ran) for the repository at `top`; `repo`, its
-    discover.Repo where the caller has read it."""
+    discover.Repo where the caller has read it; `leave`, the ids of checkers not run (review's,
+    c9 R9)."""
     repo = repo or discover.Repo(top, env)
     rows, ran = [], 0
     if repo.unread:
@@ -187,6 +188,8 @@ def check_repo(top, env, walls, under=(), ctx=None, repo=None):
                      % (repo.records_state, repo.records_why), "remedy": None, "repo": top,
                      "kind": None, "checker": None, "file": ".", "line": None, "command": None})
     for checker in table.TABLE:
+        if checker.id in leave:
+            continue
         runs = checker.runs(repo)
         started = False
         for run in runs:
