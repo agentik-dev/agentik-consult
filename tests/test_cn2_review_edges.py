@@ -1,4 +1,6 @@
 """Row cn2-review-edges: the wish-list rows n13 to n21 for `review`; each test names its row.
+Packet c5-ledger-prose removed n16's case (the rubric's RFC 2119 rule, its R3) and n18's
+(`retires`, its R1).
 
 The fixtures are c3's and c4's: temp repos and a temp home with made-up names, the harness and
 the ledger tool as stubs on the temp PATH. No test starts a model or runs an installed tool.
@@ -15,13 +17,6 @@ from tests.test_c3_review import FOUR, GOOD, ReviewBase, answer, fenced
 from tests.test_c4_ledger import DIR, FORMAT2, LED, LedgerBase, MERGE
 from tests.test_c4_ledger import GOOD as LEDGER_GOOD
 from consult import check, ledger, review  # noqa: E402  (test_c1_check puts plugin/lib on sys.path)
-
-
-class N16Rubric(unittest.TestCase):
-    def test_n16_the_ledger_rubric_states_one_keyword_per_statement(self):
-        _, text = review.rubric(review.LEDGER)
-        self.assertIn("one RFC 2119 keyword", text)
-        self.assertIn("MUST NOT", text)
 
 
 class N19Folder(LedgerBase):
@@ -52,14 +47,13 @@ class N19Folder(LedgerBase):
 
 
 class N17N18Proposals(LedgerBase):
-    FLAGS = ("--title", "--stands", "--choice", "--option", "--recommend", "--area",
-             "--statement", "--retires")
+    FLAGS = ("--title", "--stands", "--choice", "--option", "--recommend")
 
     def test_n17_each_field_passes_as_flag_equals_value(self):
         p = ledger.proposal(1, dict(MERGE, title="-1 colour log"))
         words = ledger.new_words(p)
         self.assertIn("--title=-1 colour log", words)
-        self.assertIn("--retires=1.2", words)
+        self.assertIn("--recommend=Merge: one place to change it.", words)
         self.assertEqual([w for w in words if w in self.FLAGS], [])
         self.assertIn(" new --title='-1 colour log' ", ledger.shown_new(p))
 
@@ -71,19 +65,6 @@ class N17N18Proposals(LedgerBase):
         self.assertEqual(p.returncode, 0, got)
         [c] = self.tool_calls("new")
         self.assertIn("--stands=" + said, c["raw"])
-
-    def test_n18_retires_as_one_text_is_split_and_each_part_checked(self):
-        def retires(value):
-            return ledger.proposal(1, dict(MERGE, retires=value))["retires"]
-        self.assertEqual(retires("1.2, 3.1"), ["1.2", "3.1"])
-        self.assertEqual(retires("1.2 3.1,2.1"), ["1.2", "3.1", "2.1"])
-        self.assertEqual(retires("1.2, 3.1 (unbuilt)"), ["1.2", "3.1 (unbuilt)"])
-        self.assertEqual(retires("  "), [])
-        self.assertEqual(retires(["1.2"]), ["1.2"])
-        for bad in ("1.2, three", "1.2;3.1", "1"):
-            with self.assertRaises(review.Unread) as cm:
-                retires(bad)
-            self.assertIn("proposal 1's retires", str(cm.exception))
 
 
 class N21DryAudit(LedgerBase):
