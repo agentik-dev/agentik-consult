@@ -11,11 +11,12 @@ import json
 import os
 import re
 
-# This module is the one place of the tool's own code that names the two tools and the ledger's
-# files, so the public-hygiene scan's sibling row is this file's alone.
+# This module is the one place of the tool's own code that names the three tools and the
+# ledger's files, so the public-hygiene scan's sibling row is this file's alone.
 LEDGER_TOOL = "agentik-decisions"
 SESSION = "agentik-session"
-TOOLS = (LEDGER_TOOL, SESSION)
+SPEC_TOOL = "agentik-spec"
+TOOLS = (LEDGER_TOOL, SESSION, SPEC_TOOL)
 LEDGER = "DECISIONS.md"
 LEDGER_FOLDER = "decisions"
 LEDGER_FILES = (LEDGER, "OPEN-QUESTIONS.md", "PREFERENCES.md")
@@ -23,7 +24,13 @@ LEDGER_FILES = (LEDGER, "OPEN-QUESTIONS.md", "PREFERENCES.md")
 REMEDY = {
     LEDGER_TOOL: "claude plugin install decisions@agentik, then /decisions:install-cli",
     SESSION: "claude plugin install session@agentik, then /session:install-cli",
+    SPEC_TOOL: "claude plugin install spec@agentik, then /spec:install-cli",
 }
+# the spec tool's files (packet c9-spec-kinds): a requirements file's two logs beside it, and
+# the store's rendered file and its folder at the top
+REQUIREMENTS = "requirements"
+REQUIREMENT_LOGS = (("--history", "intake.jsonl"), ("--proposals", "proposals.jsonl"))
+SPEC_FILE = "SPEC.md"
 
 
 def inside_remedy(tool):
@@ -133,7 +140,7 @@ def as_json(text):
     return data
 
 
-# --- the nine entries -------------------------------------------------------------------------
+# --- the entries -------------------------------------------------------------------------------
 
 def ledger_of(repo):
     found = repo.find(LEDGER, records=False)
@@ -222,6 +229,63 @@ def parse_audit(run, code, out, err, finding):
         said = lead.get("evidence") or ", ".join(str(n) for n in lead.get("numbers") or [])
         rows.append(("note", "lead %s: %s" % (lead.get("mark"), said), None))
     return rows + classify(err, [], finding)
+
+
+def runs_requirements(repo):
+    """One run a requirements file: the spec tool's lint, with each log beside it that exists
+    (packet c9-spec-kinds R3)."""
+    out = []
+    for f in repo.files:
+        if f.kind != "requirements":
+            continue
+        argv, reads = [SPEC_TOOL, "lint", f.path], [f]
+        folder = os.path.join(REQUIREMENTS, os.path.basename(f.rel)[:-3])
+        for flag, name in REQUIREMENT_LOGS:
+            log = os.path.join(f.base, folder, name)
+            # a log that is a link is not passed: it may lead out of the repo (c9 R10)
+            if os.path.isfile(log) and not os.path.islink(log):
+                argv += [flag, log]
+                reads += repo.find("%s/%s" % (folder, name), records=f.records)
+        out.append(Run("requirements-lint", argv + ["--json"], f, reads, tool=SPEC_TOOL))
+    return out
+
+
+def parse_requirements(run, code, out, err, finding):
+    """Each finding of the lint's object a row about the file: `refused` a fail, `warning` a
+    warn; what makes a finding is the lint's alone (ADR 1)."""
+    data = as_json(out)
+    if not isinstance(data.get("findings"), list):
+        raise Unread("its JSON has no findings")
+    rows = []
+    for f in data["findings"]:
+        if not isinstance(f, dict):
+            raise Unread("a finding is not an object")
+        # a level other than `warning` is read as `refused`, which a passing exit makes a warn,
+        # as classify rules for every checker (the exit carries the verdict)
+        what = "warn" if f.get("level") == "warning" or not finding else "fail"
+        # the line is the row's `line`; a missing line, rule or message is left out (c9 R10)
+        line = f.get("line")
+        line = line if isinstance(line, int) and not isinstance(line, bool) else None
+        said = [] if line is None else ["line %d" % line]
+        said += [str(f[k]) for k in ("rule", "message") if f.get(k) is not None]
+        rows.append((what, ": ".join(said), line))
+    return rows + classify(err, [], finding)
+
+
+def runs_spec(repo):
+    """One run a repo whose top holds SPEC.md: the spec tool's render --check, about SPEC.md
+    (c9 R4a; a `spec/` folder alone is no store, and starts no run)."""
+    spec_md = repo.find(SPEC_FILE, records=False)
+    if not spec_md:
+        return []
+    reads = [f for f in repo.files if f.kind == "spec" and not f.records]
+    return [Run("spec-check", [SPEC_TOOL, "render", "--check", "--repo", repo.top], spec_md[0],
+                reads, tool=SPEC_TOOL)]
+
+
+def parse_spec(run, code, out, err, finding):
+    # each line of the store's lint a row, as classify gives a line no rule knows
+    return classify(out, [], finding) + classify(err, [], finding)
 
 
 def runs_backlog(repo):
@@ -362,6 +426,9 @@ TABLE = (
     Checker("render-check", "the repo has a ledger", runs_render_check, (0,), (1,),
             parse_render_check),
     Checker("audit", "a format-1 ledger", runs_audit, (0,), (), parse_audit),
+    Checker("requirements-lint", "a requirements file is found; one run a file",
+            runs_requirements, (0,), (1,), parse_requirements),
+    Checker("spec-check", "the top holds SPEC.md or spec/", runs_spec, (0,), (1,), parse_spec),
     Checker("backlog-check", "a HANDOFF.md is found", runs_backlog, (0,), (1,), parse_backlog),
     Checker("recordlint", "a backlog file is found", runs_recordlint, (0,), (2,),
             parse_recordlint),
@@ -373,4 +440,4 @@ TABLE = (
     Checker("readme-top", "README.md exists", runs_readme, (0,), (1,), parse_readme),
     Checker("hygiene", "always", runs_hygiene, (0,), (1,), parse_hygiene),
 )
-JSON_CHECKERS = ("audit", "backlog-check", "hygiene")
+JSON_CHECKERS = ("audit", "requirements-lint", "backlog-check", "hygiene")

@@ -9,7 +9,7 @@ Rows, by the sibling ledger tool's ids and wording where the subject is the same
   compared with this code by content (n2): files that differ are a warn.
 - marketplace: `agentik` among what `claude plugin marketplace list --json` prints.
 - plugin: `consult@agentik` among what `claude plugin list --json` prints, and enabled.
-- one row for each of the two suite tools whose checkers `check` runs (table.TOOLS), by the
+- one row for each of the three suite tools whose checkers `check` runs (table.TOOLS), by the
   command's name: on PATH, else a warn with the tool's install line, since `check` then gives
   their checkers' rows unknown.
 - `agentik-harness exec`: the command `review` runs (packet c3-review R8), on PATH, else a warn.

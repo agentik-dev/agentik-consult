@@ -41,6 +41,9 @@ MIGRATE = "%s migrate --plan" % table.LEDGER_TOOL.replace("-", " ", 1)
 # the format review gives a ledger marked 2 with no records' folder beside it (N2 of review 1)
 NO_FOLDER = "2 with no %s/ folder" % table.LEDGER_FOLDER
 HARNESS = "agentik-harness"
+# check's checkers review does not run: their rows are about no kind review reads, and each
+# starts a child a file (packet c9-spec-kinds R9)
+NOT_RUN = ("requirements-lint", "spec-check")
 HARNESS_REMEDY = "claude plugin install harness@agentik, then /harness:install-cli"
 LABEL = "consult-review"
 # seconds one file's harness run may take (R4), and the ledger tool's measure (R6)
@@ -453,7 +456,7 @@ def targets(paths, env, left=None):
             rel = os.path.relpath(here, os.path.realpath(top)).replace(os.sep, "/")
             if rel == ".." or rel.startswith("../"):
                 raise Usage("usage.review_path", {"path": "%s (its real path %s)" % (path, here)})
-            kind = discover.kind_of(rel)
+            kind = discover.kind_of(rel, store=discover.holds_store(top))
             if kind == "ledger":
                 kind = ledger_target(top, rel, path)
             elif kind not in KINDS:
@@ -837,7 +840,8 @@ def run_review(t, paths, as_json=False, out=None, dry=False, yes=False, env=None
     for top, rel, kind in files:
         before = snapshots(tops, env)
         if top not in rows_of:
-            rows_of[top] = check.check_repo(top, env, walls or {}, tops, checked)[0]
+            rows_of[top] = check.check_repo(top, env, walls or {}, tops, checked,
+                                            leave=NOT_RUN)[0]
         if kind == LEDGER:
             from . import ledger
             mine = [r for r in rows_of[top] if discover.kind_of(r.get("file") or "") == "ledger"]

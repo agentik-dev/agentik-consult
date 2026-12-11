@@ -92,7 +92,7 @@ DETAIL = {
         "",
         "Checks this machine for the tool, one row a check: python (the interpreter at the",
         "3.9 floor), tool (agentik-consult on PATH and whether it is this version), marketplace",
-        "and plugin (as `claude plugin` lists them), one row for each of the two suite",
+        "and plugin (as `claude plugin` lists them), one row for each of the three suite",
         "tools whose checkers `check` runs, and one for `agentik-harness exec`, which",
         "`review` runs. A row that cannot be read is unknown.",
         "--json prints one agentik.doctor/1 object; the exit code stays the same.",
