@@ -649,7 +649,7 @@ class Plug(Base):
         self.assertEqual([(n["name"], n["kind"], n["optional"]) for n in got["needs"]],
                          [(name, "program", True) for name in TOOLS])
 
-    def test_plug_doctor_rows_for_the_two_tools(self):
+    def test_plug_doctor_rows_for_the_tools(self):
         rows = {name: (status, remedy) for name, status, _, remedy in doctor.run_checks(self.env)}
         self.assertEqual([rows[name][0] for name in TOOLS], ["ok"] * len(TOOLS))
         os.remove(os.path.join(self.stubs, table.SESSION))

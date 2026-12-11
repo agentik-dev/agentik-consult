@@ -242,7 +242,8 @@ def runs_requirements(repo):
         folder = os.path.join(REQUIREMENTS, os.path.basename(f.rel)[:-3])
         for flag, name in REQUIREMENT_LOGS:
             log = os.path.join(f.base, folder, name)
-            if os.path.isfile(log):
+            # a log that is a link is not passed: it may lead out of the repo (c9 R10)
+            if os.path.isfile(log) and not os.path.islink(log):
                 argv += [flag, log]
                 reads += repo.find("%s/%s" % (folder, name), records=f.records)
         out.append(Run("requirements-lint", argv + ["--json"], f, reads, tool=SPEC_TOOL))
@@ -259,10 +260,15 @@ def parse_requirements(run, code, out, err, finding):
     for f in data["findings"]:
         if not isinstance(f, dict):
             raise Unread("a finding is not an object")
-        # a level other than `warning` is read as `refused`, which a passing exit makes a warn
+        # a level other than `warning` is read as `refused`, which a passing exit makes a warn,
+        # as classify rules for every checker (the exit carries the verdict)
         what = "warn" if f.get("level") == "warning" or not finding else "fail"
-        rows.append((what, "line %s: %s: %s" % (f.get("line"), f.get("rule"), f.get("message")),
-                     None))
+        # the line is the row's `line`; a missing line, rule or message is left out (c9 R10)
+        line = f.get("line")
+        line = line if isinstance(line, int) and not isinstance(line, bool) else None
+        said = [] if line is None else ["line %d" % line]
+        said += [str(f[k]) for k in ("rule", "message") if f.get(k) is not None]
+        rows.append((what, ": ".join(said), line))
     return rows + classify(err, [], finding)
 
 
