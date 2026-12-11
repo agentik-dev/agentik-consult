@@ -167,12 +167,23 @@ class Store(SpecBase):
         self.assertEqual([r["detail"] for r in rows], ["spec/0001-a.md: a made-up problem",
                                                        "spec/0002-b.md: another made-up problem"])
 
-    def test_c9_spec_rows_a_folder_alone_passing_is_one_ok_row(self):
-        top = self.made({"spec/0001-a.md": "x\n"})
+    def test_c9_folder_alone_no_kind_no_start_the_pins_report(self):
+        # a `spec/` folder alone is any project's test folder (an rspec layout); the real tool
+        # answers it with exit 2, so a run would show as an unknown row (review 1, B2)
+        self.answer({"render": {"exit": 2, "stderr": "render: the checkout holds no spec store "
+                                                     "(no SPEC.md)\n"}})
+        top = self.made({"spec/models/user_spec.rb": "x\n", "spec/spec_helper.md": "x\n"})
         p, got = self.check_json(top)
         self.assertEqual(p.returncode, 0, got["checks"])
-        self.assertEqual(self.calls(), [["render", "--check", "--repo", top]])
-        self.assertEqual([r["status"] for r in rows_of(got, "spec-check")], ["ok"])
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(rows_of(got, "spec-check"), [])
+        kinds = {f["file"]: f["kind"] for f in got["files"] if f["file"].startswith("spec/")}
+        self.assertEqual(kinds, {"spec/models/user_spec.rb": None, "spec/spec_helper.md": None})
+        p = self.run_tool("check", top)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        last = p.stdout.splitlines()[-1]
+        self.assertNotIn("spec", last)
+        self.assertIn("%d checkers run" % (len(table.TABLE) - 2), last)
 
     def test_c9_spec_rows_no_store_no_run(self):
         top = self.made({})
@@ -215,6 +226,42 @@ class Counts(SpecBase):
         ids = [r["checker"] for r in got["checks"] if r["checker"] != "consult"]
         self.assertEqual(ids, [c.id for c in table.TABLE])
         self.assertEqual(len(table.TABLE), 12)
+
+
+class Review(SpecBase):
+    def test_c9_review_starts_no_spec_tool_and_check_starts_three(self):
+        top = self.made({"requirements/loans.md": REQ, "requirements/fees.md": REQ,
+                         "SPEC.md": "# Spec\n", "spec/0001-a.md": "x\n"})
+        p = self.run_tool("review", "--yes", os.path.join(top, "CLAUDE.md"))
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(self.calls(), [])
+        self.check_json(top)
+        self.assertEqual(sorted(a[0] for a in self.calls()), ["lint", "lint", "render"])
+
+
+class FindingRow(SpecBase):
+    def test_c9_finding_row_the_line_no_none_and_no_linked_log(self):
+        self.answer({"lint loans.md": {"exit": 1, "stdout": json.dumps({
+            "schema": "agentik.reqlint/1", "ok": False, "refused": 1, "warned": 1, "findings": [
+                {"line": 7, "level": "refused", "rule": "rule-a", "message": "a made-up refusal"},
+                {"level": "warning", "message": "a made-up warning with no line or rule"}]})}})
+        top = self.made({"requirements/loans.md": REQ, "requirements/loans/intake.jsonl": "{}\n"})
+        outside = os.path.join(self.tmp, "outside.jsonl")
+        with open(outside, "w") as fh:
+            fh.write("{}\n")
+        os.symlink(outside, os.path.join(top, "requirements", "loans", "proposals.jsonl"))
+        p, got = self.check_json(top)
+        self.assertEqual(p.returncode, 1, got["checks"])
+        req = os.path.join(top, "requirements")
+        self.assertEqual(self.calls(), [["lint", os.path.join(req, "loans.md"), "--history",
+                                         os.path.join(req, "loans", "intake.jsonl"), "--json"]])
+        rows = rows_of(got, "requirements-lint")
+        self.assertEqual([(r["status"], r["line"]) for r in rows], [("fail", 7), ("warn", None)])
+        self.assertEqual([r["detail"] for r in rows],
+                         ["line 7: rule-a: a made-up refusal",
+                          "a made-up warning with no line or rule"])
+        p = self.run_tool("check", top)
+        self.assertNotIn("None", p.stdout)
 
 
 if __name__ == "__main__":
