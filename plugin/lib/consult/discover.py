@@ -11,7 +11,7 @@ import subprocess
 
 import agentik_records
 
-from .table import LEDGER_FILES, LEDGER_FOLDER
+from .table import LEDGER_FILES, LEDGER_FOLDER, SPEC_FILE
 
 # the git variables that would aim a read at another repository than the folder named
 GIT_DROP = agentik_records.LOCAL_ENV
@@ -128,10 +128,13 @@ def listed(folder, env):
     return sorted(set(name for name in out.split("\0") if name))
 
 
-def kind_of(rel, records=False):
+def kind_of(rel, records=False, store=True):
     """The kind of the file at `rel`, a path from the top or the records folder (`records`
     true); None for a file of no kind, which the hygiene scan alone reads. A file of a records
-    folder is never of the spec tool's two kinds (c9 R1)."""
+    folder is never of the spec tool's two kinds (c9 R1). `store` says the top holds SPEC.md:
+    a path alone cannot say it, so a caller that reads a repo passes it, and a file under
+    `spec/` is `spec` only where it is true (c9 R1a; a `spec/` folder alone is any project's
+    test folder)."""
     kind = c1_kind(rel)
     if kind or records:
         return kind
@@ -139,9 +142,14 @@ def kind_of(rel, records=False):
     if len(parts) == 2 and parts[0] == "requirements" and parts[1].endswith(".md") \
             and parts[1] != ".md":
         return "requirements"
-    if rel == "SPEC.md" or parts[0] == "spec" and len(parts) > 1:
+    if rel == SPEC_FILE or store and parts[0] == "spec" and len(parts) > 1:
         return "spec"
     return None
+
+
+def holds_store(top):
+    """Whether the top holds SPEC.md, the spec store's mark (c9 R1a)."""
+    return os.path.isfile(os.path.join(top, SPEC_FILE))
 
 
 def c1_kind(rel):
@@ -184,10 +192,10 @@ class File(object):
     """One file: `rel` from its base, `base` the top or the records folder, `shown` as the
     report names it, `kind`, `read`, the checkers that read it, and its counts."""
 
-    def __init__(self, base, rel, shown, records=False):
+    def __init__(self, base, rel, shown, records=False, store=True):
         self.base, self.rel, self.shown, self.records = base, rel, shown, records
         self.path = os.path.join(base, rel)
-        self.kind = kind_of(rel, records)
+        self.kind = kind_of(rel, records, store)
         self.read = []
         # the counts `check`'s own rules give a file of a loaded kind (gaps.py), else None
         self.bytes = self.tokens = None
@@ -204,7 +212,9 @@ class Repo(object):
         if names is None:
             self.unread = "git ls-files failed in %s" % top
             names = []
-        self.files = [File(top, rel, rel) for rel in names if os.path.isfile(os.path.join(top, rel))]
+        store = SPEC_FILE in names and holds_store(top)
+        self.files = [File(top, rel, rel, store=store) for rel in names
+                      if os.path.isfile(os.path.join(top, rel))]
         try:
             answer = agentik_records.resolve(top)
         except agentik_records.NoRepo:

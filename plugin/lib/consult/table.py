@@ -31,7 +31,6 @@ REMEDY = {
 REQUIREMENTS = "requirements"
 REQUIREMENT_LOGS = (("--history", "intake.jsonl"), ("--proposals", "proposals.jsonl"))
 SPEC_FILE = "SPEC.md"
-SPEC_FOLDER = "spec"
 
 
 def inside_remedy(tool):
@@ -268,15 +267,14 @@ def parse_requirements(run, code, out, err, finding):
 
 
 def runs_spec(repo):
-    """One run a repo whose top holds SPEC.md or a spec/ folder: the spec tool's render --check,
-    about SPEC.md where it exists, else the folder (c9 R4)."""
+    """One run a repo whose top holds SPEC.md: the spec tool's render --check, about SPEC.md
+    (c9 R4a; a `spec/` folder alone is no store, and starts no run)."""
     spec_md = repo.find(SPEC_FILE, records=False)
-    if not spec_md and not os.path.isdir(os.path.join(repo.top, SPEC_FOLDER)):
+    if not spec_md:
         return []
-    about = spec_md[0] if spec_md else SPEC_FOLDER
     reads = [f for f in repo.files if f.kind == "spec" and not f.records]
-    return [Run("spec-check", [SPEC_TOOL, "render", "--check", "--repo", repo.top], about, reads,
-                tool=SPEC_TOOL)]
+    return [Run("spec-check", [SPEC_TOOL, "render", "--check", "--repo", repo.top], spec_md[0],
+                reads, tool=SPEC_TOOL)]
 
 
 def parse_spec(run, code, out, err, finding):

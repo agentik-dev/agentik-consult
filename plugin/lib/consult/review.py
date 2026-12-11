@@ -453,7 +453,7 @@ def targets(paths, env, left=None):
             rel = os.path.relpath(here, os.path.realpath(top)).replace(os.sep, "/")
             if rel == ".." or rel.startswith("../"):
                 raise Usage("usage.review_path", {"path": "%s (its real path %s)" % (path, here)})
-            kind = discover.kind_of(rel)
+            kind = discover.kind_of(rel, store=discover.holds_store(top))
             if kind == "ledger":
                 kind = ledger_target(top, rel, path)
             elif kind not in KINDS:
