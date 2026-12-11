@@ -349,7 +349,8 @@ class Rows(Base):
         # R5: a line the entry does not know is a fail on a finding exit, a warn on a passing one
         odd = "an odd line"
         fail, warn = [("fail", odd, odd)], [("warn", odd, odd)]
-        empty = {"audit": "{}", "backlog-check": '{"rows": []}', "hygiene": '{"files": []}'}
+        empty = {"audit": "{}", "backlog-check": '{"rows": []}', "hygiene": '{"files": []}',
+                 "requirements-lint": '{"findings": []}'}  # c9-spec-kinds R3
         passing = {"description-bytes": "total 1 of 2 B\n",
                    "readme-top": "README.md: top: 4 lines, in the form\n"}
         for c in table.TABLE:
@@ -650,7 +651,7 @@ class Plug(Base):
 
     def test_plug_doctor_rows_for_the_two_tools(self):
         rows = {name: (status, remedy) for name, status, _, remedy in doctor.run_checks(self.env)}
-        self.assertEqual([rows[name][0] for name in TOOLS], ["ok", "ok"])
+        self.assertEqual([rows[name][0] for name in TOOLS], ["ok"] * len(TOOLS))
         os.remove(os.path.join(self.stubs, table.SESSION))
         rows = {name: (status, remedy) for name, status, _, remedy in doctor.run_checks(self.env)}
         self.assertEqual(rows[table.SESSION], ("warn", table.REMEDY[table.SESSION]))
