@@ -17,12 +17,13 @@ from .table import LEDGER_FILES, LEDGER_FOLDER
 GIT_DROP = agentik_records.LOCAL_ENV
 # the configuration under which a read of git starts no program the repo names: an index read
 # (`ls-files`) runs `core.fsmonitor`'s command; each git call carries it as `-c`, and each child
-# inherits it through GIT_CONFIG_COUNT, so the script copies and the two tools read under it
+# inherits it through GIT_CONFIG_COUNT, so the script copies and the tools read under it
 NO_PROGRAM = (("core.fsmonitor", "false"),)
 
-# the kinds, in the order a file is tried against them (R2 and the brief's list)
-KINDS = ("claude-md", "agents-md", "rule", "ledger", "backlog", "charter", "packet", "design",
-         "skill", "agent", "command", "readme")
+# the kinds, in the order the counting line shows them (R2 and the brief's list); the spec
+# tool's two (packet c9-spec-kinds R1) stand after `ledger` and take no path another kind takes
+KINDS = ("claude-md", "agents-md", "rule", "ledger", "requirements", "spec", "backlog", "charter",
+         "packet", "design", "skill", "agent", "command", "readme")
 BACKLOG_FILES = ("HANDOFF.md", "NICE_TO_HAVE.md")
 
 
@@ -127,9 +128,27 @@ def listed(folder, env):
     return sorted(set(name for name in out.split("\0") if name))
 
 
-def kind_of(rel):
-    """The kind of the file at `rel`, a path from the top or the records folder; None for a
-    file of no kind, which the hygiene scan alone reads."""
+def kind_of(rel, records=False):
+    """The kind of the file at `rel`, a path from the top or the records folder (`records`
+    true); None for a file of no kind, which the hygiene scan alone reads. A file of a records
+    folder is never of the spec tool's two kinds (c9 R1)."""
+    kind = c1_kind(rel)
+    if kind or records:
+        return kind
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[0] == "requirements" and parts[1].endswith(".md") \
+            and parts[1] != ".md":
+        return "requirements"
+    if rel == "SPEC.md" or parts[0] == "spec" and len(parts) > 1:
+        return "spec"
+    return None
+
+
+def c1_kind(rel):
+    """The kinds before the spec tool's. Those two are tried after these in kind_of, so each
+    path keeps the kind it had before them (a file under `spec/agents/` stays an agent); no
+    path matches one of them and a kind `KINDS` lists before it, so that list's order is the
+    one the counting line shows and nothing else differs."""
     parts = rel.split("/")
     base = parts[-1]
     if base in ("CLAUDE.md", "CLAUDE.local.md"):
@@ -168,7 +187,7 @@ class File(object):
     def __init__(self, base, rel, shown, records=False):
         self.base, self.rel, self.shown, self.records = base, rel, shown, records
         self.path = os.path.join(base, rel)
-        self.kind = kind_of(rel)
+        self.kind = kind_of(rel, records)
         self.read = []
         # the counts `check`'s own rules give a file of a loaded kind (gaps.py), else None
         self.bytes = self.tokens = None
