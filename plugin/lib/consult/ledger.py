@@ -34,16 +34,15 @@ QUESTIONS = "OPEN-QUESTIONS.md"
 INSTRUCTIONS = "CLAUDE.md"
 COPIED = (table.LEDGER, table.LEDGER_FOLDER, QUESTIONS, "PREFERENCES.md", INSTRUCTIONS)
 # R4's proposal, its text fields, and the finding a refusal gives
-PROPOSAL_FIELDS = ("title", "stands", "choice", "options", "recommend", "area", "statements",
-                   "retires")
+# (packet c5-ledger-prose R1: a proposal is a question alone, with no area, statement or
+# retired id, since a released ledger's statements live in its spec store)
+PROPOSAL_FIELDS = ("title", "stands", "choice", "options", "recommend")
 TEXT_FIELDS = ("title", "stands", "choice", "recommend")
 REFUSED = "refused"
 QUESTION = re.compile(r"## \d+\. ")
 HEADING = re.compile(r"^## ", re.M)
 ANSWER = "**Your answer:**"
 CUT = "the audit's output was cut at its 1 MiB bound"
-# a statement id `retires` takes: A.B, which may end ` (unbuilt)` (`new --help`)
-RETIRED = re.compile(r"\d+\.\d+( \(unbuilt\))?\Z")
 # git for the temp copy: no program the configuration names, no hook, no signing
 GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
        "-c", "commit.gpgsign=false", "-c", "user.name=agentik-consult",
@@ -155,12 +154,9 @@ def build_prompt(rubric_text, shown, rows, text, questions, audit_out=None, audi
 
 # --- the reply (R4) ----------------------------------------------------------------------------
 
-def texts(value):
-    return isinstance(value, list) and all(isinstance(v, str) for v in value)
-
-
 def proposal(n, p):
-    """Proposal `n` of R4's shape, its empty fields made empty lists; raises Unread."""
+    """Proposal `n` of R4's shape as c5's R1 cut it, the five fields alone; raises Unread. A key
+    outside them, `area`, `statements` or `retires` among them, is not read."""
     if not isinstance(p, dict):
         raise review.Unread("proposal %d is not an object" % n)
 
@@ -175,25 +171,9 @@ def proposal(n, p):
             isinstance(o, dict) and isinstance(o.get("label"), str)
             and isinstance(o.get("effect"), str) for o in options):
         raise wrong("options", "a list of {label, effect}")
-    area = p.get("area")
-    if area is not None and not isinstance(area, str):
-        raise wrong("area", "a text or empty")
-    statements = p.get("statements")
-    if statements is not None and not texts(statements):
-        raise wrong("statements", "a list of texts")
-    retires = p.get("retires")
-    if isinstance(retires, str):
-        # one text is split on commas and spaces, each part an id (n18)
-        retires = [part for chunk in retires.split(",")
-                   for part in re.split(r" (?!\(unbuilt\))", " ".join(chunk.split())) if part]
-        if not all(RETIRED.match(r) for r in retires):
-            raise wrong("retires", "a list of statement ids")
-    if retires is not None and not texts(retires):
-        raise wrong("retires", "a list of statement ids")
     return {"title": p["title"], "stands": p["stands"], "choice": p["choice"],
             "options": [{"label": o["label"], "effect": o["effect"]} for o in options],
-            "recommend": p["recommend"], "area": area or "", "statements": statements or [],
-            "retires": retires or []}
+            "recommend": p["recommend"]}
 
 
 def parse_reply(text, allowed):
@@ -218,11 +198,9 @@ def broken(value):
 def line_break(p):
     """This tool's sentence where a field of proposal `p` that becomes a word of `new` holds a
     line break, else None: a command of the proposals is one line (N1, part of R4's shape)."""
-    fields = [(key, p[key]) for key in TEXT_FIELDS + ("area",)]
+    fields = [(key, p[key]) for key in TEXT_FIELDS]
     for k, o in enumerate(p["options"], 1):
         fields += [("option %d's label" % k, o["label"]), ("option %d's effect" % k, o["effect"])]
-    fields += [("statement %d" % k, s) for k, s in enumerate(p["statements"], 1)]
-    fields += [("retired id %d" % k, r) for k, r in enumerate(p["retires"], 1)]
     for name, value in fields:
         if broken(value):
             return ("agentik-consult: the proposal's %s holds a line break, and each command of "
@@ -235,14 +213,11 @@ def one_line(text):
 
 
 def new_pairs(p):
-    """[(flag, value)] of `new` for proposal `p` (R5)."""
+    """[(flag, value)] of `new` for proposal `p` (R5; c5's R2): the words `new` takes before and
+    after the ledger tool's `c3-statements-out`, so no version of that tool is asked."""
     pairs = [("--title", p["title"]), ("--stands", p["stands"]), ("--choice", p["choice"])]
     pairs += [("--option", "%s: %s" % (o["label"], o["effect"])) for o in p["options"]]
     pairs.append(("--recommend", p["recommend"]))
-    if p["area"]:
-        pairs.append(("--area", p["area"]))
-    pairs += [("--statement", s) for s in p["statements"]]
-    pairs += [("--retires", r) for r in p["retires"]]
     return pairs
 
 

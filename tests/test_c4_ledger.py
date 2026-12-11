@@ -123,14 +123,12 @@ MERGE = {"title": "One colour log", "stands": "1.2 and 3.1 both log each colour.
          "choice": "Should one statement hold the colour log?",
          "options": [{"label": "Merge", "effect": "3.1 says it, 1.2 retires"},
                      {"label": "Keep both", "effect": "nothing changes"}],
-         "recommend": "Merge: one place to change it.", "area": "Painting",
-         "statements": ["The painter MUST log each colour with its code. (rewords 3.1)"],
-         "retires": ["1.2"]}
+         "recommend": "Merge: one place to change it."}
 DRYING = {"title": "Drying time", "stands": "2.1 fixes an hour.",
           "choice": "Should the order set the drying time?",
           "options": [{"label": "Yes", "effect": "a record says so"},
                       {"label": "No", "effect": "an hour stays"}],
-          "recommend": "Yes", "area": "", "statements": [], "retires": []}
+          "recommend": "Yes"}
 GOOD = {"findings": [{"lines": "1.2, 3.1", "first_words": "The painter MUST log", "name": "merge",
                       "test": None, "detail": "3.1 says 1.2 again.", "action": "Retire 1.2."}],
         "proposals": [MERGE, DRYING], "rewrite": None}
@@ -309,9 +307,10 @@ class LedgerReply(LedgerBase):
             lines = fh.read().splitlines()
         self.assertEqual(len(lines), 2)
         self.assertTrue(all(ln.startswith(ledger.SHOWN_TOOL + " new --title=") for ln in lines))
-        self.assertIn("--area=Painting", lines[0])
-        self.assertIn("--retires=1.2", lines[0])
-        self.assertNotIn("--area", lines[1])
+        # c5's R2: the five flags alone, with no area, statement or retired id
+        self.assertTrue(all(" --recommend=" in ln for ln in lines))
+        self.assertFalse([ln for ln in lines if "--area" in ln or "--statement" in ln
+                          or "--retires" in ln])
         self.assertTrue(os.path.isdir(self.where(top, LED + ".proposals")))
 
     def bad(self, reply):
@@ -374,7 +373,7 @@ class Proposals(LedgerBase):
         self.assertTrue(os.path.isfile(draft), page)
         self.assertIn(draft, page)
         with open(draft) as fh:
-            self.assertIn("(rewords 3.1)", fh.read())
+            self.assertIn("title: One colour log", fh.read())
         question = self.where(top, LED + ".proposals/1/OPEN-QUESTIONS.md.diff")
         with open(question) as fh:
             diff = fh.read().splitlines()
@@ -391,8 +390,9 @@ class Proposals(LedgerBase):
             self.assertEqual(os.path.realpath(os.path.dirname(led)), cwd)
             self.assertFalse(os.path.exists(cwd))  # the copy is removed after the run
         argv = news[0]["argv"]
-        for word in ("--area", "--statement", "--retires", "--option"):
-            self.assertIn(word, argv)
+        self.assertIn("--option", argv)
+        for word in ("--area", "--statement", "--retires"):
+            self.assertNotIn(word, argv)
         self.assertEqual(argv[argv.index("--option") + 1], "Merge: 3.1 says it, 1.2 retires")
         [lint] = [c for c in self.tool_calls("render") if c["cwd"] == news[0]["cwd"]]
         self.assertEqual(lint["argv"][:2], ["render", "--lint"])
@@ -463,22 +463,21 @@ class Proposals(LedgerBase):
             self.assertEqual(self.applied("Q.md", old, path), new, k)
 
     def test_proposals_a_line_break_in_a_field_is_refused_and_the_others_run(self):
-        # N1 of review 1: each text field `new` takes, an option's label or effect, a statement
-        # and a retired id; the proposal is a refused finding and has no line in the commands
+        # N1 of review 1: each text field `new` takes, and an option's label or effect (c5's R1
+        # took the statement and the retired id out); the proposal is a refused finding and has
+        # no line in the commands
         breaks = [dict(MERGE, title="One colour log\nrm -rf ~"),
                   dict(MERGE, recommend="Merge.\r\nNow."),
                   dict(MERGE, options=[{"label": "Merge", "effect": "one\nlog"},
                                        MERGE["options"][1]]),
                   dict(MERGE, options=[{"label": "Me\nrge", "effect": "e"},
-                                       MERGE["options"][1]]),
-                  dict(MERGE, statements=["The painter MUST log\neach colour."]),
-                  dict(MERGE, retires=["1.2\n3.1"])]
+                                       MERGE["options"][1]])]
         top = self.repo(files=FORMAT2)
         self.harness(stdout=answer(fenced(dict(GOOD, proposals=breaks + [DRYING]))))
         p, got = self.review_ledger(top)
         self.assertEqual(p.returncode, 0, got)
         [r] = got["checks"]
-        self.assertEqual((r["proposals"], r["refused"]), (7, 6), r["detail"])
+        self.assertEqual((r["proposals"], r["refused"]), (5, 4), r["detail"])
         self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
                           for c in self.tool_calls("new")], ["Drying time"])
         with open(self.where(top, LED + ".proposals.txt")) as fh:
@@ -487,24 +486,25 @@ class Proposals(LedgerBase):
         self.assertIn("'Drying time'", lines[0])
         with open(r["output"]) as fh:
             page = fh.read()
-        self.assertEqual(page.count("holds a line break"), 12, page)  # the table and the section
+        self.assertEqual(page.count("holds a line break"), 8, page)  # the table and the section
         self.assertIn("## Proposal 1: One colour log rm -rf ~\n", page)
 
-    def test_proposals_a_line_break_in_the_area_is_refused(self):
-        # N1 of review 2: `area` is a word of `new` as the other fields are
+    def test_proposals_a_line_break_in_an_area_is_not_read(self):
+        # N1 of review 2 made `area` a word of `new`; c5's R1 took it out, so a reply that still
+        # gives one is read without it and the proposal runs
         top = self.repo(files=FORMAT2)
-        broken = dict(MERGE, area="Painting\nrm -rf ~")
-        self.harness(stdout=answer(fenced(dict(GOOD, proposals=[broken, DRYING]))))
+        old = dict(MERGE, area="Painting\nrm -rf ~")
+        self.harness(stdout=answer(fenced(dict(GOOD, proposals=[old, DRYING]))))
         p, got = self.review_ledger(top)
         self.assertEqual(p.returncode, 0, got)
         [r] = got["checks"]
-        self.assertEqual((r["proposals"], r["refused"]), (2, 1), r["detail"])
+        self.assertEqual((r["proposals"], r["refused"]), (2, 0), r["detail"])
         self.assertEqual([c["argv"][c["argv"].index("--title") + 1]
-                          for c in self.tool_calls("new")], ["Drying time"])
+                          for c in self.tool_calls("new")], ["One colour log", "Drying time"])
         with open(self.where(top, LED + ".proposals.txt")) as fh:
-            self.assertEqual(len(fh.read().splitlines()), 1)
-        with open(r["output"]) as fh:
-            self.assertIn("the proposal's area holds a line break", fh.read())
+            text = fh.read()
+        self.assertEqual(len(text.splitlines()), 2)
+        self.assertNotIn("rm -rf", text)
 
     def test_proposals_new_runs_in_a_committed_git_copy_of_every_ledger_file(self):
         # N5 of review 1, m6 (no git in the copy) and m7 (a file left out of the copy)
